@@ -20,16 +20,11 @@ from shapely.geometry import LineString, Polygon, mapping, shape
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lines as lines_mod
 import frame_grid as fg
+import profiles
 from render_preview import render_vector_canvas
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_ROOT = ROOT / "vectorizer" / "out"
-
-TARGETS = {
-    "jz_xihan": ("西汉/荆州刺史部.jpg", [(0, 1, 511, 511)]),
-    "cq_chunqiu": ("春秋/春秋时期全图.jpg", [(0, 1523, 762, 2029), (2513, 1500, 2887, 2029)]),
-    "hb_qing": ("清/湖北.jpg", []),
-}
 
 
 def classify_boxes(boxes: list[dict], labels: list[dict]) -> list[dict]:
@@ -118,7 +113,8 @@ def extract_legend_symbols(bgr: np.ndarray, box: dict, text_mask: np.ndarray | N
 
 
 def run_lines_for_map(slug: str, force: bool = False) -> None:
-    rel_path, _ = TARGETS[slug]
+    rel_path, _ = profiles.get_target(slug)
+    cfg = profiles.get_profile(slug)
     bgr = cv2.imread(str(ROOT / "original" / rel_path))
     assert bgr is not None, rel_path
     h, w = bgr.shape[:2]
@@ -170,9 +166,10 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
 
         # 1. 主图区（排除所有附图/图例框内部）
         t_main, st_main = lines_mod.extract_lines(
-            bgr, inner, boxes, text_mask=text_mask, ocr_items=ocr_items, region_tag="main", verified_grid=verified_grid
+            bgr, inner, boxes, text_mask=text_mask, ocr_items=ocr_items, region_tag="main",
+            verified_grid=verified_grid, cfg=cfg,
         )
-        p_main = lines_mod.extract_polygons(bgr, inner, boxes, region_tag="main")
+        p_main = lines_mod.extract_polygons(bgr, inner, boxes, region_tag="main", cfg=cfg)
         # 剔除湖沼水面内的短水平晕线符号（点彩湖滩上的短青横线，不是河道）
         lake_geoms = [p["poly"] for p in p_main if p["kind"] == "lake"]
         if lake_geoms:
@@ -211,9 +208,10 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
                     sub_ocr.append(nit)
             sub_inner = (3, 3, cw - 3, ch - 3)
             it_t, it_st = lines_mod.extract_lines(
-                crop, sub_inner, [], text_mask=sub_tm, ocr_items=sub_ocr, region_tag="inset", verified_grid=None
+                crop, sub_inner, [], text_mask=sub_tm, ocr_items=sub_ocr, region_tag="inset",
+                verified_grid=None, cfg=cfg,
             )
-            it_p = lines_mod.extract_polygons(crop, sub_inner, [], region_tag="inset")
+            it_p = lines_mod.extract_polygons(crop, sub_inner, [], region_tag="inset", cfg=cfg)
             for k, ls, wd, rg in it_t:
                 ls_g = shapely.transform(ls, lambda x, y: (x + sx0, y + sy0), interleaved=False)
                 tlines.append((k, ls_g, wd, "inset"))
@@ -265,7 +263,7 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    slugs = sys.argv[1:] or list(TARGETS.keys())
+    slugs = sys.argv[1:] or profiles.all_slugs()
     force = "--force" in slugs
     slugs = [s for s in slugs if s != "--force"]
     for s in slugs:

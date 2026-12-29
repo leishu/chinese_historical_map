@@ -1,0 +1,77 @@
+# 按图符号规则表（Symbol Profile）
+# default 为当前 3 张标杆图实测确定的基线，值等价于历史硬编码常数；
+# overrides 按 slug 覆盖体例差异与地图元数据。新增图幅时在此追加条目即可，
+# 无需改动各阶段入口脚本。数值阈值会被实际算法读取（见 profiles.py::get_profile）。
+default:
+  # OCR 字色分类（ocr_text.ink_color_class）
+  ink_color:
+    L_percentile: 25
+    L_abs_cap: 55.0
+    cyan_da_le: -23.5
+    cyan_db_lt: 14.0
+    black_db_lt: 26.0
+  # 紫色政区界核心掩膜（lines.purple_core_mask）
+  purple_core:
+    bl_minus_g_gt: 8.0
+    r_minus_g_gt: 5.0
+    b_lab_lt: 125.0
+    L_lt: 247.0
+  # 大海水体（lines._sea_polygons）
+  sea:
+    b_minus_r_gt: 26.0
+    b_ge_g_plus: 2.0
+    g_minus_r_gt: 10.0
+    min_area_large: 130000.0
+    min_area_frac_large: 0.03
+    min_area_small: 2500.0
+    min_area_frac_small: 0.04
+    frame_dist_px: 20.0
+  # 蓝色湖泊（lines._lake_mask）
+  lake:
+    b_minus_r_gt: 10.0
+    g_minus_r_gt: 24.0
+    b_minus_g_gt: -35.0
+    b_gt: 185.0
+    min_area: 280.0
+    max_area_frac: 0.05
+  # 棕线实/点划拆分（lines.extract_lines）
+  brown_split:
+    small_frac_min: 0.58
+    far_frac_max: 0.36
+    span_thresh_scale: 24.0
+  # 配准质量门禁（georef.GEOREF_GATE）；分档阈值见 georef.GEOREF_QUALITY_TIERS
+  georef_gate:
+    medianAbsMax: 12.0
+    maxAbsMax: 40.0
+  # 体例开关（声明性：写入 meta.json.profile，供前端与批处理预扫描读取；
+  # 不改变现有 3 图执行路径，避免缓存回归）
+  features:
+    purple_boundary: true
+    coastline: true
+    ancient_coastline: true
+    graticule: true
+
+overrides:
+  jz_xihan:
+    sourceImage: 西汉/荆州刺史部.jpg
+    title: 西汉·荆州刺史部
+    note: 重点核对：① 洪湖等蓝色湖泊是否成面、是否与古河道区分；② 棕色细实线（今河流）与棕色点横线（行政界线）分层是否正确；③ 左上《宛县附近》附图内部已做色块/线/字纯矢量化并清除内部经纬网。
+    knownBoxes: [[0, 1, 511, 511]]
+    features:
+      coastline: false
+      ancient_coastline: false
+  cq_chunqiu:
+    sourceImage: 春秋/春秋时期全图.jpg
+    title: 春秋时期全图
+    note: 重点核对：① 左下图例全部说明文字已保留（不再画占位灰块盖字）、符号色块保留；② 棕色点横线（诸侯国/部族界线）独立为点划样式；③ 今海岸线与古海岸线（绿色细线）分层——古海岸线为保守高置信弧段，召回有限。
+    knownBoxes: [[0, 1523, 762, 2029], [2513, 1500, 2887, 2029]]
+    features:
+      purple_boundary: false
+  hb_qing:
+    sourceImage: 清/湖北.jpg
+    title: 清·湖北
+    note: 重点核对：① 湖北省内蓝色湖泊群（洪湖、梁子湖等）是否提取完整；② 棕实线今河流与青古河道分层；③ 主图文字保留率提升（真实字宽防重叠），附图/图例文字不再混入主图 GeoJSON。
+    knownBoxes: []
+    features:
+      coastline: false
+      ancient_coastline: false

@@ -10,6 +10,8 @@ from pathlib import Path
 import cv2
 from PIL import Image
 
+import profiles
+
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 
@@ -21,18 +23,14 @@ def _img_data_uri(path: Path, max_w: int = 1500, quality: int = 84) -> str:
     buf = io.BytesIO()
     im.save(buf, format="JPEG", quality=quality, optimize=True)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
-TARGETS = [
-    ("jz_xihan", "西汉·荆州刺史部", "西汉/荆州刺史部.jpg", "重点核对：① 洪湖等蓝色湖泊是否成面、是否与古河道区分；② 棕色细实线（今河流）与棕色点横线（行政界线）分层是否正确；③ 左上《宛县附近》附图内部已做色块/线/字纯矢量化并清除内部经纬网。"),
-    ("cq_chunqiu", "春秋时期全图", "春秋/春秋时期全图.jpg", "重点核对：① 左下图例全部说明文字已保留（不再画占位灰块盖字）、符号色块保留；② 棕色点横线（诸侯国/部族界线）独立为点划样式；③ 今海岸线与古海岸线（绿色细线）分层——古海岸线为保守高置信弧段，召回有限。"),
-    ("hb_qing", "清·湖北", "清/湖北.jpg", "重点核对：① 湖北省内蓝色湖泊群（洪湖、梁子湖等）是否提取完整；② 棕实线今河流与青古河道分层；③ 主图文字保留率提升（真实字宽防重叠），附图/图例文字不再混入主图 GeoJSON。"),
-]
-
-
 def main() -> None:
     out_dir = OUT / "benchmark_review"
     out_dir.mkdir(parents=True, exist_ok=True)
     items = []
-    for slug, title, rel, note in TARGETS:
+    for slug in profiles.all_slugs():
+        p = profiles.get_profile(slug)
+        rel, title = profiles.get_target(slug)
+        note = p.get("note", "")
         d = OUT / slug
         meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         svg_text = (d / "vector_pixel.svg").read_text(encoding="utf-8")

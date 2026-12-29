@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE))
 import frame_grid as fg
 import ocr_text as ot
 import render_preview as rp
+import profiles
 
 
 def run_ocr_for_map(slug: str, rel_path: str, force: bool = False) -> dict:
@@ -27,6 +28,7 @@ def run_ocr_for_map(slug: str, rel_path: str, force: bool = False) -> dict:
     mask_path = out_dir / "text_mask.png"
     labels_path = out_dir / "labels_pixel.json"
 
+    ink_cfg = profiles.get_profile(slug)["ink_color"]
     bgr = cv2.imread(str(ROOT / "original" / rel_path))
     h, w = bgr.shape[:2]
     outer = fg.detect_outer_frame(bgr)
@@ -69,13 +71,13 @@ def run_ocr_for_map(slug: str, rel_path: str, force: bool = False) -> dict:
     ], ensure_ascii=False), encoding="utf-8")
 
     for it in items:
-        it.color = ot.ink_color_class(bgr, it.poly)
+        it.color = ot.ink_color_class(bgr, it.poly, ink_cfg)
 
     t3 = time.time()
     merged_items = ot.merge_uniform_char_chains(bgr, engine, items)
     for it in merged_items:
         if not it.color:
-            it.color = ot.ink_color_class(bgr, it.poly)
+            it.color = ot.ink_color_class(bgr, it.poly, ink_cfg)
     merged_items = ot.dedup_final_items(merged_items)
     print(f"[{slug}] 散字合并与去重完成：{len(items)} -> {len(merged_items)}，耗时 {time.time() - t3:.1f}s", flush=True)
 
@@ -112,15 +114,11 @@ def run_ocr_for_map(slug: str, rel_path: str, force: bool = False) -> dict:
 
 
 def main() -> None:
-    targets = [
-        ("jz_xihan", "西汉/荆州刺史部.jpg"),
-        ("cq_chunqiu", "春秋/春秋时期全图.jpg"),
-        ("hb_qing", "清/湖北.jpg"),
-    ]
+    targets = [(s, profiles.get_target(s)[0]) for s in profiles.all_slugs()]
     force = "--force" in sys.argv[1:]
     slugs = [a for a in sys.argv[1:] if a != "--force"]
     if slugs:
-        targets = [t for t in targets if t[0] in slugs] or [(slugs[0], slugs[0])]
+        targets = [t for t in targets if t[0] in slugs] or [(slugs[0], profiles.get_target(slugs[0])[0])]
     for slug, rel in targets:
         res = run_ocr_for_map(slug, rel, force=force)
         labels = res["labels"]

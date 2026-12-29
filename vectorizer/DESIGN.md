@@ -24,48 +24,71 @@
 
 ## 2. 总体流程与模块分工
 
+```mermaid
+flowchart TD
+    SRC["original/&lt;朝代&gt;/&lt;图名&gt;.jpg<br/>谭其骧《中国历史地图集》扫描图"]
+
+    FG["公共模块 · frame_grid.py<br/>detect_outer_frame → inner<br/>detect_inner_boxes → bboxPx / boxType<br/>由阶段 1、2、3 入口各自调用，非独立串行阶段"]
+
+    subgraph P1["阶段 1 · OCR 文字提取 · run_ocr_stage.py / ocr_text.py"]
+        O1["1200×1200 切块（重叠 200）<br/>PP-OCRv5_server_det 检测"]
+        O2["主轴展开 / 竖排切格拼横条<br/>PP-OCRv5_server_rec 识别<br/>PP-LCNet_x1_0_textline_ori 方向分类"]
+        O3["merge_uniform_char_chains 散字链合并<br/>dedup_final_items 去重<br/>ink_color_class → black / brown / cyan"]
+        O4[("阶段缓存<br/>ocr_items.json · labels_pixel.json<br/>text_mask.png")]
+    end
+
+    subgraph P2["阶段 2 · 线条与色块矢量化 · run_lines_stage.py / lines.py / core.py / graticule.py"]
+        L0["经纬网检测与窄走廊擦除<br/>+ 精验经纬网折线窄带擦除"]
+        L1["紫色政区界 boundary-major<br/>青色古河道 river（河湖晕线过滤）"]
+        L2["棕线闭运算贯通追踪 + small_frac 拆分<br/>river-brown 今河流细实线<br/>boundary-admin 行政界点横线"]
+        L3["海水多边形 → coastline-modern<br/>沿海高置信平行弧 → coastline-ancient<br/>陆地面色块 + 蓝色湖泊 lake"]
+        L4["附注框分支<br/>inset：内缩 12px 独立跑同管线<br/>legend：符号墨迹圆环/圆点提取"]
+        L5[("阶段缓存<br/>lines_pixel.json · polygons_pixel.json<br/>boxes.json")]
+    end
+
+    subgraph P3["阶段 3 · 经纬网配准与导出 · run_georef_stage.py / georef.py"]
+        R1["边框经纬度读数 OCR<br/>复用 georef_debug.json<br/>网格曲线赋值与验证"]
+        R2["二次多项式非线性映射<br/>pixel → (lon, lat)"]
+        R3["精验经纬网像素折线<br/>graticule_verified_px.json"]
+        R4[["像素空间输出<br/>vector_pixel.svg<br/>核对图 vector_only / overlay_blend /<br/>full_vector / georef_check.jpg"]]
+        R5[["WGS84 主图输出（仅 region=main）<br/>labels / lines / polygons / graticule.geojson"]]
+        R6[["meta.json<br/>配准角点 · 要素统计 · 附注框"]]
+    end
+
+    subgraph P4["阶段 4 · 交互验收页 · build_benchmark_review.py"]
+        B1[["内嵌 SVG + base64 原图/核查图 + meta<br/>benchmark_review/index.html"]]
+    end
+
+    WEB[["web/ 多图矢量服务<br/>MapLibre GL + Canvas 文字"]]
+
+    SRC --> O1
+    FG -. "inner / boxes" .-> O1
+    FG -. "inner / boxes.json（阶段 2 写）" .-> L0
+    FG -. "附注框 bboxPx" .-> L4
+    FG -. "inner" .-> R1
+    O1 --> O2 --> O3 --> O4
+    O4 --> L0
+    L0 --> L1 --> L2 --> L3 --> L4 --> L5
+    L5 --> R1
+    R1 --> R2 --> R3
+    R3 -. "精验网格回流擦除（跨轮）" .-> L0
+    R2 --> R4
+    R2 --> R5
+    R2 --> R6
+    R4 --> B1
+    R6 --> B1
+    R5 --> WEB
+    R6 --> WEB
+
+    classDef cache fill:#eef6f7,stroke:#4fb3b8,stroke-dasharray:3 3,color:#1f2937;
+    classDef output fill:#f5f0e1,stroke:#c9a24b,color:#1f2937;
+    classDef util fill:#f3f4f6,stroke:#9ca3af,stroke-dasharray:3 3,color:#1f2937;
+    class O4,L5,R3 cache;
+    class R4,R5,R6,B1,WEB output;
+    class FG util;
 ```
-original/<朝代>/<图名>.jpg
-        │
-        ▼
-[阶段 0] 图框与附注框检测 (frame_grid.py)
-        ├─ detect_outer_frame：外图框内边界 inner=(x0,y0,x1,y1)
-        └─ detect_inner_boxes：主图内部的矩形附注框 bboxPx
-        │
-        ▼
-[阶段 1] OCR 文字提取 (run_ocr_stage.py / ocr_text.py)
-        ├─ 1200×1200 切块（重叠 200）PP-OCRv5_server_det 检测
-        ├─ 主轴展开 / 竖排切格拼横条 → PP-OCRv5_server_rec 识别 + 方向分类
-        ├─ 高置信散字链合并 merge_uniform_char_chains + 去重 dedup_final_items
-        ├─ LAB 最暗像素判字色 ink_color_class → black / brown / cyan
-        └─ 产出缓存：ocr_items.json、labels_pixel.json、text_mask.png
-        │
-        ▼
-[阶段 2] 线条与色块矢量化 (run_lines_stage.py / lines.py / core.py / graticule.py)
-        ├─ 经纬网检测与窄走廊擦除 + 精验经纬网折线窄带擦除（graticule_verified_px.json）
-        ├─ 紫色政区界 boundary-major
-        ├─ 青色古河道 river（叠加河湖晕线过滤）
-        ├─ 棕线闭运算贯通追踪 + 原始连通域 small_frac 拆分：
-        │      river-brown（今河流细实线） / boundary-admin（行政界点横线）
-        ├─ 海水多边形（贴外框大水体）→ coastline-modern 今海岸线
-        │      └─ 沿海环带内高置信平行弧 → coastline-ancient 古海岸线（保守子集）
-        ├─ 陆地面色块（land-primary / land-secondary / water）+ 蓝色湖泊 lake
-        ├─ 附图框（boxType=inset）：内缩 12px 独立跑同一管线 → region="inset"
-        └─ 图例框（boxType=legend）：符号墨迹圆环/圆点提取 → legend-symbol
-        │  产出缓存：lines_pixel.json、polygons_pixel.json、boxes.json
-        ▼
-[阶段 3] 经纬网配准与导出 (run_georef_stage.py / georef.py)
-        ├─ 边框经纬度读数 OCR（复用 georef_debug.json 缓存）→ 网格曲线经纬度赋值与验证
-        ├─ 归一化像素坐标上的二次多项式非线性映射 pixel → (lon, lat)
-        ├─ 导出验证通过的经纬网像素折线 graticule_verified_px.json ──(回流到阶段 2)──▶
-        ├─ 导出像素矢量图 vector_pixel.svg 与核对图 vector_only.jpg / overlay_blend.jpg / full_vector.jpg / georef_check.jpg
-        └─ 导出 WGS84 GeoJSON（仅 region=="main" 主图要素）：labels/lines/polygons/graticule.geojson + meta.json
-        │
-        ▼
-[阶段 4] 交互验收页生成 (build_benchmark_review.py)
-        └─ 把 SVG 源码、缩放后的原图与配准核查图（base64 data URI）、meta 全部内嵌进单个自包含 HTML
-           vectorizer/out/benchmark_review/index.html
-```
+
+图例：实线箭头为主流程与缓存传递；虚线箭头表示公共模块调用（`frame_grid.py` 不是独立串行阶段，而是被阶段 1/2/3 入口各自调用，其中 `boxes.json` 由阶段 2 写、阶段 3 读）、附注框 `bboxPx` 派生，以及**精验经纬网回流擦除**（阶段 3 首轮配准导出的 `graticule_verified_px.json` 供下一轮 `run_lines_stage.py --force` 强擦重算，属跨轮收敛而非单次贯穿）；青色虚框为阶段缓存、灰色虚框为公共模块、琥珀框为最终产物。阶段 3 是唯一同时产出像素空间与 WGS84 空间的节点，两者严格区分：验收页只消费像素空间产物（SVG、原图/核查图 JPG）与 `meta.json`，不消费 GeoJSON；`web/` 服务消费 WGS84 GeoJSON 与 `meta.json`。
 
 **标准执行顺序**（首次或规则大改后，为了让精验经纬网回流擦除生效）：
 
@@ -88,10 +111,37 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
 .venv-ocr/bin/python vectorizer/build_benchmark_review.py
 ```
 
+**为什么是收敛迭代而非线性流程**：阶段 3 首轮配准产出的 `graticule_verified_px.json` 是阶段 2 强擦重算的输入，而阶段 2 重算出的 `lines_pixel.json` / `polygons_pixel.json` 又是阶段 3 末轮导出的输入，形成 `georef → lines --force → georef` 的闭环。关键陷阱：**阶段 2 默认命中缓存**（`lines_pixel.json` + `polygons_pixel.json` 存在即秒过），不传 `--force` 时新回流的精验网格不会生效；而阶段 3 不设缓存命中，每次全量重算，因此把它放在回流前后各跑一次成本可控。
+
+**缓存读写矩阵**（`W` 写、`R` 读、`R/W` 先读缓存或重算再覆写；图中以此判定改动后的最小重跑范围）：
+
+| 缓存 / 产物 | 阶段 1 OCR | 阶段 2 lines | 阶段 3 georef | 阶段 4 review |
+| --- | :---: | :---: | :---: | :---: |
+| `ocr_items.json` / `text_mask.png` | W | R | — | — |
+| `labels_pixel.json` | W | R | R | — |
+| `boxes.json` | —（现算打 `boxType`） | R/W | R | — |
+| `graticule_verified_px.json` | — | R | W | — |
+| `lines_pixel.json` / `polygons_pixel.json` | — | W | R | — |
+| `georef_debug.json` | — | — | R/W | — |
+| `vector_pixel.svg` / `meta.json` / `georef_check.jpg` | — | — | W | R |
+| `original_preview.jpg` | — | — | —（外部维护） | R |
+| `benchmark_review/index.html` | — | — | — | W |
+
+**改动 → 最小重跑规则**（`web/` 服务实时读取 `vectorizer/out/`，改前端或规则无需重跑任何阶段；`profiles.yaml` 决定生效体例参数）：
+
+| 改动范围 | 需重跑阶段 |
+| --- | --- |
+| 仅验收页模板 / `web/` 前端 | 阶段 4（`build_benchmark_review.py`）或无需重跑 |
+| `georef_gate` / `georef.py` / 边框读数缓存 | 阶段 3 → 阶段 4（若精验网格有变化再补 `lines --force` + 阶段 3） |
+| `purple_core` / `sea` / `lake` / `brown_split` / 线条算法 / `profiles.yaml` 体例阈值 | 阶段 2 `--force` → 阶段 3 → 阶段 4 |
+| `ink_color` / OCR 检测识别 / 切块参数 | 阶段 1 `--force` → 阶段 3 → 阶段 2 `--force` → 阶段 3 → 阶段 4 |
+| 更换原图或新增图幅 | 完整 5 步标准顺序 |
+
 模块职责一览：
 
 | 文件 | 职责 |
 | --- | --- |
+| `profiles.yaml` / `profiles.py` | 按图符号规则表（Symbol Profile）：`default` 基线阈值 + `overrides` 按图覆盖体例与元数据；`get_profile` / `get_target` / `all_slugs` 供各入口统一读取 |
 | `frame_grid.py` | 外图框内边界检测、主图内部矩形附注框检测与掩膜生成 |
 | `ocr_text.py` | PaddleOCR 封装、切块检测、方向/竖排处理、散字合并去重、字色分类、文字掩膜 |
 | `run_ocr_stage.py` | 阶段 1 入口与缓存读写，给附注框打 `boxType`（含「图例 / Legend」文本的标为 `legend`，否则 `inset`） |
@@ -156,19 +206,22 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
 
 ### 4.1 图框与附注框检测（`frame_grid.py`）
 
-- `detect_outer_frame(bgr)`：利用外框深色/紫色长直边的投影分布检测外图框内边界 `inner`。所有主图提取都在 `inner` 向内再留 `10 * scale` 像素安全边距（`scale = clamp(max(h,w)/2600, 0.65, 2.2)`），避免外框色带、边框刻度混入线层。
-- `detect_inner_boxes(bgr, outer)`：检测主图内部包围较规整区域的闭合矩形边框，输出 `bboxPx=[x0,y0,x1,y1]`。矩形框向外扩 4~6px 作为掩膜，使主图线条提取跳过框内内容（附图内容后续在子图里单独提取）。
+- `detect_outer_frame(bgr)`：利用外框深色长直边的投影分布检测外图框内边界 `inner=(x0,y0,x1,y1)`。`frame_grid.py` 是公共模块，三个入口各自调用，对 `inner` 的用法并不相同：
+  - `run_ocr_stage.py`：整幅原图切块检测，`inner = outer ± 4` 只用于 `items_to_features` 判定标签归属（`main` / `margin`），不裁切 OCR；
+  - `run_lines_stage.py`：主图 `inner = outer`（0 内缩，检测失败时回退整图），外框色带与边框刻度的排除由 `extract_lines` 的 `margin_in = round(10 * scale)` 排除掩膜实现（`scale = clamp(max(h,w)/2600, 0.65, 2.2)`）；`extract_polygons` 无此边距，仅在半分辨率 `inner/ds` 上下各收 2px；
+  - `run_georef_stage.py`：直接取 `inner = detect_outer_frame(bgr)` 用于经纬网检测、配准拟合、归一化中心与四角坐标。
+- `detect_inner_boxes(bgr, outer)`：检测主图内部包围较规整区域的闭合矩形边框，输出 `bboxPx=[x0,y0,x1,y1]`。`run_ocr_stage.py` 与 `run_lines_stage.py` 各自调用一次；后者优先读 `boxes.json` 缓存，否则重检测并写回缓存。`boxes_to_mask(..., pad=round(4*scale))` 向外扩边作为掩膜，使主图线条提取跳过框内内容（附图内容后续在子图里单独提取）。
 
 ### 4.2 OCR 文字提取与字色判定（`ocr_text.py`）
 
-1. **检测**：`PP-OCRv5_server_det`，`limit_side_len=1200, thresh=0.26, box_thresh=0.40, unclip_ratio=1.25`，在原图上按 `tile_size=1200, overlap=200` 滑窗切块检测后拼回原图坐标（兼顾大图分辨率与小字号注记）。
+1. **检测**：`PP-OCRv5_server_det`，`limit_side_len=1200, thresh=0.26, box_thresh=0.40, unclip_ratio=1.25`，在原图上按 `tile_size=1200` 滑窗切块检测后拼回原图坐标（兼顾大图分辨率与小字号注记）；`run_ocr_stage.py` 入口显式传 `overlap=200`（`det_tiles()` 的默认值为 220）。
 2. **几何展开与识别**：
    - 用 `principal_axis`（框四角点协方差矩阵特征向量）求文字主轴方向；
    - 横排/斜排用 `warp_along_axis` 单应透视展平成水平条带；
    - 竖排用 `warp_tall_upright` 保持上边朝上逐字切格，再用 `cells_to_horizontal_strip` 横向拼成一行送识别，以适配古地图竖排注记（郡国名、山名、水名）；
    - 行方向由 `PP-LCNet_x1_0_textline_ori` 判别，必要时旋转 180° 保证正立。
 3. **散字链合并**：古地图大量地名沿河道/山体分散排布（单字框置信度高但彼此间距大），`merge_uniform_char_chains` 按共线、字高相近、方向一致把单字链合并成词并重识别；随后 `dedup_final_items` 去除切块重叠带来的重复框。
-4. **字色分类 `ink_color_class`**：在文字多边形内取 **LAB 亮度最低 25% 像素**（避开浅色纸张底干扰），计算中位数色度偏移 `da = a - 128`、`db = b - 128`：
+4. **字色分类 `ink_color_class`**：在文字多边形内取 LAB 亮度 **≤ 25% 分位且 ≤ 绝对上限 55** 的像素（`L <= max(percentile(vals_l, 25), 55.0)`，避开浅色纸张底干扰；不足 3 像素时退回多边形全部像素），计算中位数色度偏移 `da = a - 128`、`db = b - 128`：
    - `da <= -23.5` 且 `db < 14` → `cyan`（青字）；
    - `db < 26` → `black`（黑字）；
    - 其余 → `brown`（棕字）。
@@ -189,14 +242,14 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
 
 1. **窄走廊几何检测擦除**（`graticule.py`）：检测近水平/近竖直长直线（覆盖率与最大缺口校验）与弯曲脊线追踪，只对理想直线 **2.5px 邻域**内的青色像素擦除（不膨胀掩膜，防止误吞与经线交叉的河流）。
 2. **平行线后验剔除**（`lines.py::_drop_grid_parallel_lines`）：折线若落在网格线缓冲走廊内的长度占比 `>= 60%`（容差约 6~6.5px）则判为网格残留删除。
-3. **配准精验网格回流（两轮迭代）**：阶段 3 配准通过验证的经线、纬线像素折线（与边框真实读数匹配成功的线）写入 `graticule_verified_px.json`。下一轮 `run_lines_stage.py --force` 读取这些折线，以 **9px 带宽掩膜**同时擦除青色河道与棕色线掩膜上的网格像素。
+3. **配准精验网格回流（单轮强擦重算）**：阶段 3 首轮配准把通过验证的经线、纬线像素折线（与边框真实读数匹配成功的线）写入 `graticule_verified_px.json`；随后 `run_lines_stage.py --force` 读取这些折线，以 **9px 带宽掩膜**同时擦除青色河道与棕色线掩膜上的网格像素。标准顺序为 `georef → lines --force → georef`：lines 只重跑一轮，georef 跑两轮（首轮产出精验网格、末轮导出最终 SVG / GeoJSON）。
 4. **超直长线兜底**：真实古河道在 350px 长度内必有蜿蜒，若青色折线长度 `>= 350px` 且所有点到首尾弦线的最大垂直偏差 `<= 9px`，直接判为未验证经线/纬线残留剔除。
 
 ### 4.5 紫色政区界（`boundary-major`）
 
 - `purple_core_mask` 提取紫色核心笔画，`purple_band_mask` 按线宽恢复紫界色带；
 - 结合 `paper_mask`（纸色/亮底色）、网格擦除掩膜与 `text_friendly` 做 `raster_bridge`（`max_bridge_px=38*scale`），使被地名黑字压断的长省界/部界连续；
-- `skeleton_graph_lines` + `stitch_polylines(40*scale, 38°)`，保留长度 `>= 32*scale` 的折线。输出宽度参数 3.2（渲染线宽 4.0/4.2）。
+- `skeleton_graph_lines` + `stitch_polylines(40*scale, 38°)`，保留长度 `>= 32*scale` 的折线。输出宽度参数 3.2；SVG 渲染线宽由 `render_preview.py::SVG_STROKE` 统一固定为 4.0。
 
 ### 4.6 青色古河道（`river`）
 
@@ -272,7 +325,8 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
 3. **序号与步长匹配**：根据曲线与内图框交点位置聚类排序赋整数序号，与边框读数候选做等差步长匹配（`lonStep`、`latStep`，如荆州 1°、春秋 10°），用边框线性内插拟合筛选 inlier（残差容差 26px）。
 4. **全图网格折线几何精化**：经线向共同顶点收敛（射线拟合 + 青色像素覆盖率校验），纬线弧拟合（`_find_parallel_arc`），得到像素空间准确的经纬网曲线几何。
 5. **非线性坐标映射**：在归一化像素坐标 `u=(x-cx)/sx, v=(y-cy)/sy` 上分别拟合 `lon(u,v)` 与 `lat(u,v)` 的**二次多项式最小二乘模型**（`_fit_poly_scalar(deg=2)`，采样自边框拟合与已验证经纬网曲线点），权重偏向已验证曲线，用边界读数位置残差中位数/最大值评估配准质量。
-   - 注：`georef.py` 文件头 docstring 写的「TPS」是早期草稿遗留字样，当前实际生效的是二次多项式曲面模型（`pixel_transform_fn` 计算开销小、光滑可导）。
+   - **质量门禁与分档**（`georef.py::GEOREF_GATE` / `GEOREF_QUALITY_TIERS` / `_georef_quality`）：硬性通过条件为单调、验证经线 ≥3 且纬线 ≥2、经纬度跨度达标、`med_abs < 12px` 且 `max_abs < 40px`；通过的图仍导出 GeoJSON，但按边框残差分为 `high`（中位 <2 且最大 <6）、`good`（中位 <5 且最大 <12）、`fair`（其余通过项，需复核）、`fail`（硬条件不满足，不导出 GeoJSON）。结果写入 `stats.quality` / `stats.qualityLabel`，并由 `run_georef_stage.py` 提升到 `meta.json` 顶层 `georefQuality` / `georefQualityLabel`，供 `web/` 在地图信息栏提示精度等级；`web/server.mjs` 的 `/api/maps` 同步透传。
+   - 注：`georef.py` 文件头 docstring 曾写「TPS」为早期草稿遗留字样，现已更正为二次多项式曲面模型（`pixel_transform_fn` 计算开销小、光滑可导）。
 6. **像素 → 经纬度批量转换（Shapely 2.2 注意事项）**：
    - 必须使用 Shapely 2.x 顶层函数 `shapely.transform(geom, callback, interleaved=False)`，回调签名为 `callback(x, y)` 返回 `(lon_arr, lat_arr)`；
    - **不要**用已废弃的 `shapely.ops.transform` 传 `lambda x,y:(x*2,y*2)` 处理 Python tuple（`*2` 会变成元组重复而非数值乘法，坐标静默不变，面积不缩放）；也不要混用默认 `interleaved=True` 时收单个 `c` 数组的写法。
@@ -324,8 +378,8 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
   - 图层勾选框通过操作内嵌 SVG 子 `<g id>` 的 `display` 实现，可同时作用于单图视图与并排视图右侧 SVG。
   - 「SVG」下载按钮使用 `Blob([it.svg])` 现场生成 SVG 文件下载（不依赖外部路径）。
 - **为什么原图必须 base64 内嵌**：`present_files` 的内置静态预览会把 HTML 挂在 `/static-html/<hash>/index.html` 虚拟子目录下，外链 `../<slug>/original_preview.jpg` 会被解析到不存在的路径导致 404。内嵌后 `file://`、任意静态子路径、根目录挂载均能正常显示。
-- GeoJSON / meta 的下载链接使用相对路径 `../<slug>/...`，**需通过 HTTP 服务根目录访问才有效**：
-  `http://127.0.0.1:8766/benchmark_review/index.html`（本地服务根目录指向 `vectorizer/out`）。直接用内置预览面板打开时看 SVG 与切换图层没问题，但下载 GeoJSON 链接会 404。
+- GeoJSON / meta 的下载链接使用相对路径 `../<slug>/...`，**需把 HTTP 服务根目录指向 `vectorizer/out` 才有效**，例如 `cd vectorizer/out && python3 -m http.server 8766` 后访问 `http://127.0.0.1:8766/benchmark_review/index.html`（原先常驻的 8766 服务已停用）。直接用内置预览面板打开时看 SVG 与切换图层没问题，但下载 GeoJSON 链接会 404。
+- **与 `web/` 多图矢量服务的关系**：验收页是离线自包含的核查工具；日常浏览与多图对比使用 `web/` 服务（`cd web && npm start`，默认 `http://127.0.0.1:4173/`），它直接读取 `vectorizer/out/*/meta.json` 与各 GeoJSON / SVG / 核对图，既不依赖 8766，也不消费验收页 HTML。
 
 ---
 
@@ -344,7 +398,7 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
 | SVG `labels-brown` 实画 `<text>` | 313 | 248 | 335 |
 | SVG `labels-cyan` 实画 `<text>` | 51 | 26 | 13 |
 
-注：文字层把主图保留标签、附图全量标签、图例全量标签合并后按颜色分桶，因此某颜色层实画数 = 该颜色主图实画数 + 该颜色附图/图例标签数。
+注：文字层把主图保留标签、附图全量标签、图例全量标签合并后按颜色分桶，因此某颜色层实画数 ≈ 该颜色主图实画数 + 该颜色附图/图例标签数；唯一例外是图例中落在符号圆心 8px 内的 `0`/`o`/`O`/`e` 单字符会被「OCR 回声」规则剔除（§3.2）。例如 `cq_chunqiu` 三层实画合计 288+248+26=562，比主图保留 484 + 附注框 79 = 563 少 1 个。
 
 ### 7.2 线面要素（GeoJSON 主图部分）与配准精度
 
@@ -357,6 +411,7 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
 | `coastline-modern` / `coastline-ancient` | 0 / 0（内陆图） | 1 / 1 | 0 / 0（内陆图） |
 | 主图 `lake` 面数 | 77 | 12 | 178 |
 | 配准状态 `georefOk` | `True` | `True` | `True` |
+| 配准质量 `georefQuality` | `high`（高精度） | `fair`（勉强通过，需复核） | `high`（高精度） |
 | 验证经线 / 纬线 | 8 条 / 11 条（步长 1°） | 6 条 / 4 条（步长 10°） | 9 条 / 5 条（步长 1°） |
 | 边框位置残差 px（中位 / 最大） | 0.64 / 1.86 | 9.36 / 16.83 | 0.62 / 1.73 |
 
@@ -374,18 +429,21 @@ export TMPDIR=/home/leishu/workspace/.tmp   # /tmp 仅 10MB tmpfs，必须改临
 
 ### 8.2 面向 308 张批处理与前端多图展示的设计建议
 
-- **批处理核心抽象：按图符号规则表（Symbol Profile）**。不同朝代图幅的图例并不统一（棕色细实线含义、界线颜色与点划间隔、湖水色深浅、是否有紫界都可能不同），不应把当前阈值当全局常数硬跑 308 张。建议定义 YAML/JSON 配置：
+> 现状：前端多图展示已在 `web/` 落地（`server.mjs` 自动扫描 `vectorizer/out/*/meta.json`，详见 `web/README.md`）；**按图符号规则表（Symbol Profile）也已落地**为 `vectorizer/profiles.yaml` + `profiles.py`，并接入全部三阶段入口与核心算法阈值。新增图幅只需在 `overrides` 追加条目（含 `sourceImage` / `title` / `note` / `knownBoxes` / `features` 及所需体例阈值覆盖），无需改动入口脚本。
+
+- **批处理核心抽象：按图符号规则表（Symbol Profile，已落地）**。不同朝代图幅的图例并不统一（棕色细实线含义、界线颜色与点划间隔、湖水色深浅、是否有紫界都可能不同），不能把当前阈值当全局常数硬跑 308 张。`profiles.yaml` 的 `default` 给出等价于历史硬编码的基线，`overrides` 按 slug 深合并覆盖；`ink_color` / `purple_core` / `sea` / `lake` / `brown_split` / `georef_gate` 各分支已由算法实际读取，`features` 体例开关写入 `meta.json.profile` 供前端与批处理预扫描使用。当前 3 张标杆图已登记，默认配置保证零回归（重跑后所有 GeoJSON / SVG 哈希不变）。
 
   ```yaml
-  # 示例结构（profile_per_map）
+  # profiles.yaml 结构节选（真实生效）
   default:
-    text_layer_by_color: {black: labels-black, brown: labels-brown, cyan: labels-cyan}
-    river_ancient_color: cyan
-    river_modern_style: {color: brown, pattern: solid}   # 某图若棕色实线不是今河，在这里覆盖
-    boundary_admin_style: {color: brown, pattern: dash}
-    lake_rule: {b_minus_r_gt: 10, g_minus_r_gt: 24, b_minus_g_gt: -35, b_gt: 185}
+    lake: {b_minus_r_gt: 10, g_minus_r_gt: 24, b_minus_g_gt: -35, b_gt: 185, min_area: 280, max_area_frac: 0.05}
+    brown_split: {small_frac_min: 0.58, far_frac_max: 0.36, span_thresh_scale: 24.0}
+    georef_gate: {medianAbsMax: 12.0, maxAbsMax: 40.0}
+    features: {purple_boundary: true, coastline: true, ancient_coastline: true, graticule: true}
   overrides:
-    清/湖北.jpg: { coastline: false }   # 内陆省图不找海岸线
+    jz_xihan:   {sourceImage: 西汉/荆州刺史部.jpg, features: {coastline: false, ancient_coastline: false}}
+    cq_chunqiu: {sourceImage: 春秋/春秋时期全图.jpg, features: {purple_boundary: false}}
+    hb_qing:    {sourceImage: 清/湖北.jpg, features: {coastline: false, ancient_coastline: false}}
   ```
 
 - **先自动抽样归类再批量**：先对 308 张做轻量预扫描（外图框、附图/图例框数、主色直方图、是否有经纬网、是否有图例关键词、是否沿海），自动聚类成若干「体例模板簇」，每簇挑 1~2 张人工确认规则表后再批跑，能大幅降低逐图调参成本。

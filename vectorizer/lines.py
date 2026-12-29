@@ -40,11 +40,17 @@ def remove_small_components(mask: np.ndarray, min_area: int) -> np.ndarray:
     return keep[labels].astype(np.uint8)
 
 
-def purple_core_mask(bgr: np.ndarray, exclude_mask: np.ndarray) -> np.ndarray:
+def purple_core_mask(bgr: np.ndarray, exclude_mask: np.ndarray, cfg: dict | None = None) -> np.ndarray:
+    c = cfg or {}
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     L, b_lab = lab[:, :, 0], lab[:, :, 2]
     r, g, bl = [bgr[:, :, i].astype(np.float32) for i in (2, 1, 0)]
-    m = (bl - g > 8.0) & (r - g > 5.0) & (b_lab < 125.0) & (L < 247.0)
+    m = (
+        (bl - g > c.get("bl_minus_g_gt", 8.0))
+        & (r - g > c.get("r_minus_g_gt", 5.0))
+        & (b_lab < c.get("b_lab_lt", 125.0))
+        & (L < c.get("L_lt", 247.0))
+    )
     m &= exclude_mask <= 0
     return remove_small_components(m.astype(np.uint8), 6)
 
@@ -103,13 +109,19 @@ def _draw_lines_mask(lines: list, shape: tuple[int, int], thickness: int) -> np.
     return m
 
 
-def _sea_polygons(bgr: np.ndarray, inner: tuple[int, int, int, int], valid_half: np.ndarray) -> list[Polygon]:
+def _sea_polygons(bgr: np.ndarray, inner: tuple[int, int, int, int], valid_half: np.ndarray, cfg: dict | None = None) -> list[Polygon]:
     """半分辨率温和形态学提取大海水多边形，供海水色块与今海岸线共用。"""
+    c = cfg or {}
     h, w = bgr.shape[:2]
     s = cv2.resize(bgr, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
     sm = cv2.medianBlur(s, 3)
     b, g, r = [sm[:, :, i].astype(np.float32) for i in range(3)]
-    sea_half = ((b - r > 26) & (b >= g + 2) & (g > r + 10) & (valid_half > 0)).astype(np.float32)
+    sea_half = (
+        (b - r > c.get("b_minus_r_gt", 26.0))
+        & (b >= g + c.get("b_ge_g_plus", 2.0))
+        & (g > r + c.get("g_minus_r_gt", 10.0))
+        & (valid_half > 0)
+    ).astype(np.float32)
     sea_half = cv2.morphologyEx((sea_half * 255).astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))) / 255.0
     sea_half = cv2.morphologyEx((sea_half * 255).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) / 255.0
     sea_soft = cv2.resize(sea_half, (w, h), interpolation=cv2.INTER_LINEAR)
@@ -120,15 +132,15 @@ def _sea_polygons(bgr: np.ndarray, inner: tuple[int, int, int, int], valid_half:
     sea_u8[:, inner[2] :] = 0
     inner_area = max(1.0, (inner[2] - inner[0]) * (inner[3] - inner[1]))
     if inner_area > 1_000_000:
-        min_a = max(130000.0, 0.03 * inner_area)
+        min_a = max(c.get("min_area_large", 130000.0), c.get("min_area_frac_large", 0.03) * inner_area)
     else:
-        min_a = max(2500.0, 0.04 * inner_area)
+        min_a = max(c.get("min_area_small", 2500.0), c.get("min_area_frac_small", 0.04) * inner_area)
     # 只有贴外图框边界的大水体才是海（黄海/东海/南海/渤海），内陆洞庭湖等大湖不贴外框故不判为海
     from shapely.geometry import box as _box
     frame_ring = _box(inner[0], inner[1], inner[2], inner[3]).exterior
     polys = [
         p for p in connected_polygons_scaled(sea_u8, tol=2.0, min_area=min_a)
-        if p.area >= min_a and p.distance(frame_ring) <= 20.0
+        if p.area >= min_a and p.distance(frame_ring) <= c.get("frame_dist_px", 20.0)
     ]
     return polys
 
@@ -153,6 +165,7 @@ def _lake_mask(
     water_full_m: np.ndarray,
     sea_polys: list | None = None,
     min_area: float = 280.0,
+    cfg: dict | None = None,
 ) -> np.ndarray:
     """蓝色湖泊水面提取。
 
@@ -161,11 +174,17 @@ def _lake_mask(
     - 绿陆地 `b-r≈-48`、黄褐滩地 `b-r≈-25`、青河道 `b-r≈-30~-79`、棕线抗锯齿边 `b-r<8` 均被排除；
     - 省外浅蓝纸背景 `g-r≈14<24` 被排除；外海通过 `sea_polys` 显式扣除。
     """
+    c = cfg or {}
     h, w = bgr.shape[:2]
     s = cv2.resize(bgr, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
     sm = cv2.medianBlur(s, 3)
     b, g, r = [sm[:, :, i].astype(np.float32) for i in range(3)]
-    m = ((b - r > 10.0) & (g - r > 24.0) & (b - g > -35.0) & (b > 185)).astype(np.uint8) * 255
+    m = (
+        (b - r > c.get("b_minus_r_gt", 10.0))
+        & (g - r > c.get("g_minus_r_gt", 24.0))
+        & (b - g > c.get("b_minus_g_gt", -35.0))
+        & (b > c.get("b_gt", 185.0))
+    ).astype(np.uint8) * 255
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
     m = _fill_small_holes(m, max_hole=220)
@@ -184,7 +203,7 @@ def _lake_mask(
     mf_full &= (valid_full > 0)
     n, lab, st, _ = cv2.connectedComponentsWithStats(mf_full.astype(np.uint8), 8)
     out = np.zeros((h, w), np.uint8)
-    max_lake_area = 0.05 * w * h  # 单块超过图幅 5% 的通常是海域残余，不记为湖
+    max_lake_area = c.get("max_area_frac", 0.05) * w * h  # 单块超过图幅 5% 的通常是海域残余，不记为湖
     k_ero = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     for i in range(1, n):
         x, y, ww, hh, area = st[i]
@@ -215,10 +234,15 @@ def extract_lines(
     region_mask: np.ndarray | None = None,
     region_tag: str = "main",
     verified_grid: list | None = None,
+    cfg: dict | None = None,
 ) -> tuple[list[tuple], dict]:
     h, w = bgr.shape[:2]
     scale = max(0.65, min(2.2, max(h, w) / 2600.0))
     rtag = region_tag
+    c = cfg or {}
+    purple_cfg = c.get("purple_core")
+    sea_cfg = c.get("sea")
+    bs_cfg = c.get("brown_split")
 
     box_mask = fg.boxes_to_mask(boxes, (h, w), pad=int(round(4 * scale))) if region_mask is None else np.zeros((h, w), np.uint8)
     margin_in = int(round(10 * scale))
@@ -244,7 +268,7 @@ def extract_lines(
         ver_grid_u = _draw_lines_mask(ver_grid_lines, (h, w), thickness=max(7, int(round(9 * scale))))
 
     # 1. 紫色主政区界
-    pc = purple_core_mask(bgr, exclude)
+    pc = purple_core_mask(bgr, exclude, purple_cfg)
     pb = purple_band_mask(pc, scale)
     cyan_all = (graticule.cyan_teal_mask(bgr) & (exclude == 0)).astype(np.uint8)
     grid_removal, grid_lines = graticule.build_grid_removal_mask(bgr, inner, exclude, return_lines=True)
@@ -313,7 +337,7 @@ def extract_lines(
     b_traces = [ls for ls in b_traces if ls.length >= 45 * scale]
 
     sol_raw, das_raw = [], []
-    span_thresh = 24.0 * scale
+    span_thresh = bs_cfg.get("span_thresh_scale", 24.0) * scale
     for ls in b_traces:
         ds = np.arange(0, ls.length, 2.0)
         pts = np.array([ls.interpolate(d).coords[0] for d in ds])
@@ -323,7 +347,7 @@ def extract_lines(
         spans = span_of[near_lab[yi, xi]]
         small_frac = float(((spans <= span_thresh) & near_ok).sum() / max(1, near_ok.sum()))
         far_frac = float((~near_ok).mean())
-        if small_frac >= 0.58 and far_frac <= 0.36:
+        if small_frac >= bs_cfg.get("small_frac_min", 0.58) and far_frac <= bs_cfg.get("far_frac_max", 0.36):
             das_raw.append(ls)
         else:
             sol_raw.append(ls)
@@ -344,7 +368,7 @@ def extract_lines(
         vm[box_mask[::2, ::2][: vm.shape[0], : vm.shape[1]] > 0] = 0
     else:
         vm[region_mask[::2, ::2][: vm.shape[0], : vm.shape[1]] == 0] = 0
-    sea_list = _sea_polygons(bgr, inner, vm)
+    sea_list = _sea_polygons(bgr, inner, vm, sea_cfg)
     sea_u = unary_union(sea_list) if sea_list else Polygon()
 
     # 棕实线中剔除与今海水边缘海岸线或青古河重叠的部分
@@ -467,7 +491,11 @@ def extract_polygons(
     boxes: list[dict],
     region_mask: np.ndarray | None = None,
     region_tag: str = "main",
+    cfg: dict | None = None,
 ) -> list[dict]:
+    c = cfg or {}
+    sea_cfg = c.get("sea")
+    lake_cfg = c.get("lake")
     h, w = bgr.shape[:2]
     ds = 4
     small = cv2.resize(bgr, (w // ds, h // ds), interpolation=cv2.INTER_AREA)
@@ -509,8 +537,12 @@ def extract_polygons(
         bm_full = fg.boxes_to_mask(boxes, (h, w), pad=6) if boxes else np.zeros((h, w), np.uint8)
         valid_full_lake[bm_full > 0] = 0
     vm_lake = cv2.resize(valid_full_lake, (w // 2, h // 2), interpolation=cv2.INTER_NEAREST)
-    sea_p_lake = _sea_polygons(bgr, inner, vm_lake) if region_tag != "legend" else []
-    lake_m = _lake_mask(bgr, inner, valid_full_lake, water_m, sea_polys=sea_p_lake, min_area=(120.0 if region_tag == "inset" else 280.0)) if region_tag != "legend" else np.zeros((h, w), np.uint8)
+    sea_p_lake = _sea_polygons(bgr, inner, vm_lake, sea_cfg) if region_tag != "legend" else []
+    lake_m = _lake_mask(
+        bgr, inner, valid_full_lake, water_m, sea_polys=sea_p_lake,
+        min_area=(120.0 if region_tag == "inset" else (lake_cfg or {}).get("min_area", 280.0)),
+        cfg=lake_cfg,
+    ) if region_tag != "legend" else np.zeros((h, w), np.uint8)
 
     # 陆地：扣除海水与湖泊水面（让水体在陆地空洞中干净呈现）
     land_small = (valid > 0).astype(np.uint8) * 255

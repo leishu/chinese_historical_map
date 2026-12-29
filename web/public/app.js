@@ -104,12 +104,15 @@ function renderInfo() {
   const g = m.georef || {};
   const c = m.counts || {};
   const res = g.borderPosResidualPx || {};
+  const q = m.georefQuality || (m.georefOk ? 'good' : 'fail');
+  const qClass = q === 'fail' ? 'warn' : q === 'fair' ? 'fair' : '';
+  const qLabel = m.georefQualityLabel || (m.georefOk ? '通过' : '未通过');
   $('#mapInfo').innerHTML = `
     <div class="info-title">${escapeHtml(m.title)}</div>
     <div class="info-meta">
       原图：<b>${escapeHtml(m.sourceImage)}</b> · ${m.pixelSize ? m.pixelSize.join(' × ') : '?'} px<br>
-      配准：<span class="badge ${m.georefOk ? '' : 'warn'}">${m.georefOk ? '通过' : '未通过'}</span>
-      ${g.method ? escapeHtml(g.method) : ''} · 边界残差中位 <b>${res.medianAbs ?? '-'}</b> px<br>
+      配准：<span class="badge ${qClass}" title="按边框位置残差分档：high <2/6px，good <5/12px，fair 为勉强通过需复核">${escapeHtml(qLabel)}</span>
+      ${g.method ? escapeHtml(g.method) : ''} · 边界残差中位 <b>${res.medianAbs ?? '-'}</b> / 最大 <b>${res.maxAbs ?? '-'}</b> px<br>
       经纬度范围：${m.boundsWgs84 ? m.boundsWgs84.map((v) => v.toFixed(2)).join(', ') : '-'}
     </div>
     <div class="stat-grid">

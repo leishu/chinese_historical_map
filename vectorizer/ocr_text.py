@@ -136,7 +136,7 @@ def pad_img(img: np.ndarray, pad: int = 3) -> np.ndarray:
     return cv2.copyMakeBorder(img, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=PAPER_BG)
 
 
-def ink_color_class(bgr: np.ndarray, poly: np.ndarray) -> str:
+def ink_color_class(bgr: np.ndarray, poly: np.ndarray, cfg: dict | None = None) -> str:
     x0 = max(0, int(math.floor(poly[:, 0].min())) - 1)
     y0 = max(0, int(math.floor(poly[:, 1].min())) - 1)
     x1 = min(bgr.shape[1], int(math.ceil(poly[:, 0].max())) + 2)
@@ -152,15 +152,16 @@ def ink_color_class(bgr: np.ndarray, poly: np.ndarray) -> str:
     vals_l = L[m > 0]
     if len(vals_l) < 4:
         return "black"
-    thr = np.percentile(vals_l, 25)
-    sel = (m > 0) & (L <= max(thr, 55.0))
+    c = cfg or {}
+    thr = np.percentile(vals_l, c.get("L_percentile", 25))
+    sel = (m > 0) & (L <= max(thr, c.get("L_abs_cap", 55.0)))
     if sel.sum() < 3:
         sel = m > 0
     da = float(np.median(a[sel])) - 128.0
     db = float(np.median(b[sel])) - 128.0
-    if da <= -23.5 and db < 14.0:
+    if da <= c.get("cyan_da_le", -23.5) and db < c.get("cyan_db_lt", 14.0):
         return "cyan"
-    if db < 26.0:
+    if db < c.get("black_db_lt", 26.0):
         return "black"
     return "brown"
 

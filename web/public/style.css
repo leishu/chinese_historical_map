@@ -106,6 +106,7 @@ button.ghost { background: transparent; }
 .stat-cell .v { font-size: 14px; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
 .badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; background: rgba(79,179,184,.16); color: var(--accent-strong); border: 1px solid rgba(79,179,184,.4); }
 .badge.warn { background: rgba(217,122,108,.15); color: var(--danger); border-color: rgba(217,122,108,.4); }
+.badge.fair { background: rgba(201,162,75,.18); color: #9a6b16; border-color: rgba(201,162,75,.5); }
 
 .layer-group { margin-bottom: 10px; }
 .layer-group-title { font-size: 11px; color: var(--muted); margin-bottom: 5px; }

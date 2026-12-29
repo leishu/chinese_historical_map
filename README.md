@@ -67,7 +67,7 @@
 #    PP-LCNet_x1_0_textline_ori（模型见 models/ocr/），CPU 推理、无外网依赖
 python3.13 -m venv .venv-ocr
 .venv-ocr/bin/pip install models/wheels/paddlepaddle-*.whl
-.venv-ocr/bin/pip install paddleocr==3.2.0 opencv-contrib-python-headless shapely scikit-image pillow numpy
+.venv-ocr/bin/pip install paddleocr==3.8.0 opencv-contrib-python-headless shapely scikit-image pillow numpy
 
 # 2) Web 服务：仅需 Node >= 18，零 npm 依赖、无需构建
 node -v

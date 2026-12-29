@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""经纬网配准（georef）：边框度数 OCR -> 网格曲线序号与经纬度匹配 -> 网格交点 TPS 非线性变换到经纬度。"""
+"""经纬网配准（georef）：边框度数 OCR -> 网格曲线序号与经纬度匹配 -> 二次多项式非线性变换到经纬度。"""
 from __future__ import annotations
 
 import math
@@ -15,6 +15,30 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ocr_text as ot
+
+# 配准质量门禁：先过硬性条件，再按边框位置残差（px）分档，供前端提示精度等级
+GEOREF_GATE = {"medianAbsMax": 12.0, "maxAbsMax": 40.0}
+GEOREF_QUALITY_LABELS = {
+    "high": "高精度",
+    "good": "良好",
+    "fair": "勉强通过（需复核）",
+    "fail": "未通过",
+}
+# 各档上限（残差中位数 / 残差最大值，严格小于）；high ⊂ good ⊂ 门禁通过集
+GEOREF_QUALITY_TIERS = (
+    ("high", 2.0, 6.0),
+    ("good", 5.0, 12.0),
+)
+
+
+def _georef_quality(med_abs: float, max_abs: float, gate_ok: bool) -> str:
+    """按边框位置残差给配准结果分档；gate_ok=False 时一律 fail。"""
+    if not gate_ok:
+        return "fail"
+    for tier, med_max, max_max in GEOREF_QUALITY_TIERS:
+        if med_abs < med_max and max_abs < max_max:
+            return tier
+    return "fair"
 
 
 def _parse_degrees(text: str) -> float | None:
@@ -683,6 +707,7 @@ def build_georeferencing(
     border_cache: dict | None = None,
     box_mask: np.ndarray | None = None,
     border_weight: float = 100.0,
+    gate: dict | None = None,
 ) -> dict[str, Any]:
     """基于四边度数内点 + 极点射线经线 + 圆弧垂距搜索纬线的二次多项式标量场配准。"""
     import graticule as grd
@@ -708,6 +733,8 @@ def build_georeferencing(
     stats: dict[str, Any] = {
         "method": "border_poly2_v4",
         "ok": False,
+        "quality": "fail",
+        "qualityLabel": GEOREF_QUALITY_LABELS["fail"],
     }
     if not (len(lt_inl) >= 3 and len(lb_inl) >= 2 and len(ll_inl) >= 2 and len(lr_inl) >= 2):
         stats["failReason"] = f"边框内点不足: lt={len(lt_inl)} lb={len(lb_inl)} ll={len(ll_inl)} lr={len(lr_inl)}"
@@ -817,15 +844,22 @@ def build_georeferencing(
         "latRange": [round(min(lats), 2), round(max(lats), 2)],
         "borderNumbers": {k: [(round(a, 1), round(b, 1), round(sc, 2), t) for a, b, sc, t in v] for k, v in border_nums.items()},
     })
-    stats["ok"] = bool(
+    g = {**GEOREF_GATE, **(gate or {})}
+    gate_ok = bool(
         mono_lon and mono_lat
         and len(lon_curves) >= 3 and len(lat_curves) >= 2
-        and med_abs < 12.0 and max_abs < 40.0
+        and med_abs < g["medianAbsMax"] and max_abs < g["maxAbsMax"]
         and stats["lonRange"][1] - stats["lonRange"][0] >= 1.5
         and stats["latRange"][1] - stats["latRange"][0] >= 1.0
     )
+    stats["ok"] = gate_ok
+    stats["quality"] = _georef_quality(med_abs, max_abs, gate_ok)
+    stats["qualityLabel"] = GEOREF_QUALITY_LABELS[stats["quality"]]
     if not stats["ok"]:
-        stats["failReason"] = f"校验未通过: mono=({mono_lon},{mono_lat}) mer={len(lon_curves)} par={len(lat_curves)} maxResPx={stats['borderPosResidualPx']['maxAbs']}"
+        stats["failReason"] = (
+            f"校验未通过: mono=({mono_lon},{mono_lat}) mer={len(lon_curves)} par={len(lat_curves)} "
+            f"medResPx={stats['borderPosResidualPx']['medianAbs']} maxResPx={stats['borderPosResidualPx']['maxAbs']}"
+        )
         return {"ok": False, "stats": stats}
 
     mer_out = [(v, lon_curves[v]["line"]) for v in sorted(lon_curves.keys())]

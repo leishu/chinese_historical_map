@@ -19,17 +19,13 @@ import ocr_text as ot
 import frame_grid as fg
 import graticule
 import georef as gr
+import profiles
 from render_preview import export_svg, render_vector_canvas, label_group, declutter_labels, text_color_group
-
-TARGETS = {
-    "jz_xihan": ("西汉/荆州刺史部.jpg", "西汉·荆州刺史部"),
-    "cq_chunqiu": ("春秋/春秋时期全图.jpg", "春秋时期全图"),
-    "hb_qing": ("清/湖北.jpg", "清·湖北"),
-}
 
 
 def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
-    rel_path, title = TARGETS[slug]
+    rel_path, title = profiles.get_target(slug)
+    cfg = profiles.get_profile(slug)
     bgr = cv2.imread(str(ROOT / "original" / rel_path))
     h, w = bgr.shape[:2]
     out_dir = HERE / "out" / slug
@@ -59,7 +55,11 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         except Exception:
             border_cache = None
 
-    geo = gr.build_georeferencing(bgr, inner, gl_lines, engine, border_cache=border_cache, box_mask=box_mask)
+    geo = gr.build_georeferencing(
+        bgr, inner, gl_lines, engine,
+        border_cache=border_cache, box_mask=box_mask,
+        gate=cfg.get("georef_gate"),
+    )
     if border_cache is None and geo["stats"].get("borderNumbers"):
         border_cache = {k: [tuple(x) for x in v] for k, v in geo["stats"]["borderNumbers"].items()}
     dbg_path.write_text(json.dumps({"border": border_cache, "inner": list(inner), "georefStats": geo["stats"]}, ensure_ascii=False), encoding="utf-8")
@@ -67,7 +67,8 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     st = geo["stats"]
     bres = st.get("borderPosResidualPx", {})
     print(
-        f"[{slug}] georef: ok={geo['ok']} 验证经线={st.get('verifiedMeridians')}条{st.get('lonValues')} "
+        f"[{slug}] georef: ok={geo['ok']} quality={st.get('quality')}({st.get('qualityLabel')}) "
+        f"验证经线={st.get('verifiedMeridians')}条{st.get('lonValues')} "
         f"验证纬线={st.get('verifiedParallels')}条{st.get('latValues')} 步长 lon={st.get('lonStep')} lat={st.get('latStep')} "
         f"边框位置残差px med={bres.get('medianAbs')} max={bres.get('maxAbs')}",
         flush=True,
@@ -92,7 +93,12 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     cv2.imwrite(str(out_dir / "full_vector.jpg"), comp, [cv2.IMWRITE_JPEG_QUALITY, 90])
 
     if not geo["ok"]:
-        (out_dir / "meta.json").write_text(json.dumps({"slug": slug, "title": title, "georefOk": False, "georef": st}, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out_dir / "meta.json").write_text(json.dumps({
+            "slug": slug, "title": title, "georefOk": False,
+            "georefQuality": st.get("quality", "fail"),
+            "georefQualityLabel": st.get("qualityLabel", "未通过"),
+            "georef": st,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
         return geo
 
     # 导出配准精验通过的经纬网像素折线，供下一轮 lines --force 精准擦除经纬网残留
@@ -184,6 +190,9 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         "innerPx": list(inner),
         "boxes": boxes,
         "georefOk": True,
+        "georefQuality": st["quality"],
+        "georefQualityLabel": st["qualityLabel"],
+        "profile": {"features": cfg["features"], "note": cfg.get("note", "")},
         "boundsWgs84": [min(lons), min(lats), max(lons), max(lats)],
         "cornersWgs84": corners_lonlat,
         "degPerPx": [deg_per_px_lon, deg_per_px_lat],
@@ -227,7 +236,7 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
 
 if __name__ == "__main__":
     t0 = time.time()
-    slugs = sys.argv[1:] or list(TARGETS.keys())
+    slugs = sys.argv[1:] or profiles.all_slugs()
     engine = ot.PaddleTextEngine(ROOT / "models" / "ocr", cpu_threads=8)
     print(f"OCR 引擎加载完成，耗时 {time.time() - t0:.1f}s", flush=True)
     for s in slugs:
