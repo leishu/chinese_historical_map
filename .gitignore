@@ -1,0 +1,30 @@
+# 虚拟环境与离线依赖
+.venv-ocr/
+.venv/
+node_modules/
+models/
+wheels/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 管线产物与阶段缓存（可由 vectorizer 重新生成）
+vectorizer/out/
+
+# 原始扫描图与旧版工程（体积大，不纳入本仓库）
+original/
+web-legacy/
+
+# 日志
+*.log
+
+# IDE 与个人工作目录
+.openidea/
+.idea/
+.vscode/
+.workbuddy/
+
+# 系统文件
+.DS_Store
+Thumbs.db

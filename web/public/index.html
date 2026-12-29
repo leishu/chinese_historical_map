@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>中国历史地图集 · 矢量地图服务</title>
+  <link rel="stylesheet" href="/vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">舆</span>
+      <div>
+        <div class="brand-title">中国历史地图集 · 矢量地图</div>
+        <div class="brand-sub">由 vectorizer 纯矢量产物驱动 · 数据来自 imbian/chinese_historical_map</div>
+      </div>
+    </div>
+    <nav class="tabs" id="mapTabs" aria-label="图幅选择"></nav>
+    <div class="top-actions">
+      <div class="mode-switch" id="modeSwitch" aria-label="视图模式">
+        <button data-mode="geo" class="active">地理矢量</button>
+        <button data-mode="svg">像素矢量</button>
+        <button data-mode="side">并排对比</button>
+        <button data-mode="georef">配准核查</button>
+        <button data-mode="original">原图</button>
+      </div>
+      <div class="download-wrap">
+        <button id="downloadBtn" class="ghost">下载 ▾</button>
+        <div id="downloadMenu" class="download-menu" hidden></div>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <section class="panel" id="mapInfo"></section>
+
+      <section class="panel">
+        <h2>图层</h2>
+        <div class="layer-groups" id="layerControls"></div>
+      </section>
+
+      <section class="panel">
+        <h2>原图核对</h2>
+        <label class="range-row">
+          <span>原图透明度</span>
+          <input type="range" id="origOpacity" min="0" max="100" value="0">
+          <span id="origOpacityVal" class="mono">0%</span>
+        </label>
+        <div class="hint-small">地理矢量视图下将扫描图按四角坐标叠到地图；「像素矢量」视图下控制矢量浓度。</div>
+      </section>
+
+      <section class="panel grow">
+        <h2>地名检索</h2>
+        <input type="search" id="searchInput" placeholder="输入地名 / 注记，如 江陵、襄阳" autocomplete="off">
+        <div id="searchResults" class="search-results"></div>
+      </section>
+
+      <section class="panel">
+        <h2>图例</h2>
+        <div class="legend" id="legend"></div>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <div id="geoView" class="view">
+        <div id="map"></div>
+        <canvas id="labelCanvas"></canvas>
+        <div class="view-tools">
+          <button id="zoomIn" title="放大">＋</button>
+          <button id="zoomOut" title="缩小">－</button>
+          <button id="fitBounds" title="适应图幅">适应</button>
+        </div>
+      </div>
+
+      <div id="svgView" class="view" hidden>
+        <div class="svg-pan" id="svgPan"><div class="svg-inner" id="svgInner"></div></div>
+        <div class="view-tools">
+          <button id="svgZoomIn" title="放大">＋</button>
+          <button id="svgZoomOut" title="缩小">－</button>
+          <button id="svgFit" title="适应窗口">适应</button>
+        </div>
+        <div class="hint-float">拖拽平移 · 滚轮缩放（含附图与图例的完整像素矢量）</div>
+      </div>
+
+      <div id="sideView" class="view" hidden>
+        <div class="side-panes" id="sidePanes">
+          <div class="side-pane"><div class="pane-cap">左：原图扫描件</div><div class="pane-body" id="sideLeft"></div></div>
+          <div class="side-pane"><div class="pane-cap">右：纯矢量渲染（实时分层）</div><div class="pane-body" id="sideRight"></div></div>
+        </div>
+        <div class="view-tools">
+          <button id="sideZoomIn" title="放大">＋</button>
+          <button id="sideZoomOut" title="缩小">－</button>
+          <button id="sideFit" title="适应窗口">适应</button>
+        </div>
+        <div class="hint-float">两侧同步缩放平移 · 图层开关实时作用于右侧矢量</div>
+      </div>
+
+      <div id="imgView" class="view" hidden>
+        <div class="img-pan" id="imgPan"><img id="imgShow" alt="核对图"></div>
+        <div class="view-tools">
+          <button id="imgZoomIn" title="放大">＋</button>
+          <button id="imgZoomOut" title="缩小">－</button>
+          <button id="imgFit" title="适应窗口">适应</button>
+        </div>
+      </div>
+
+      <div class="statusbar" id="statusBar">加载中…</div>
+    </main>
+
+    <aside class="detail" id="detailPanel" hidden>
+      <div class="detail-head">
+        <h2>要素详情</h2>
+        <button id="closeDetail" class="ghost">✕</button>
+      </div>
+      <div id="detailBody"></div>
+    </aside>
+  </div>
+</body>
+</html>

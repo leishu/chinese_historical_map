@@ -1,0 +1,14 @@
+{
+  "name": "chinese-historical-map-viewer",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "基于 vectorizer 纯矢量产物的中国历史地图集多图 Web 服务",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
