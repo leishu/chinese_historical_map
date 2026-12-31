@@ -29,6 +29,9 @@
 │   ├── georef.py              # 边框读数解析、经纬网编号、二次多项式坐标映射
 │   ├── render_preview.py      # 像素核对图渲染与 SVG 分组导出
 │   ├── run_ocr_stage.py       # 阶段 1：OCR 入口与缓存
+│   ├── run_text_removal_stage.py  # 阶段 1.5：去字底图（OCR 框内字墨迹擦除 + Telea 修补）
+│   ├── supplement_ocr_boxes.py    # 2×/3× 放大 OCR 补检（仅补去字召回，不动阶段 1 缓存）
+│   ├── build_text_removal_compare.py  # 原图 vs 去字后对照页
 │   ├── run_lines_stage.py     # 阶段 2：线条/色块/附图/图例入口
 │   ├── run_georef_stage.py    # 阶段 3：配准与 SVG/GeoJSON 导出入口
 │   ├── build_benchmark_review.py  # 阶段 4：生成自包含交互验收页
@@ -95,6 +98,13 @@ export TMPDIR=/home/leishu/workspace/.tmp
 # 1) OCR（有缓存则秒过；--force 强制重算）
 .venv-ocr/bin/python vectorizer/run_ocr_stage.py jz_xihan cq_chunqiu hb_qing
 
+# 1.5) 去字底图：2×/3× 放大补检漏检小字 → 合并 → 按 OCR 框内字墨迹擦除并修补
+.venv-ocr/bin/python vectorizer/supplement_ocr_boxes.py jz_xihan cq_chunqiu hb_qing --scale 2 --tile 600 --out ocr_supplement_2x.json --force
+.venv-ocr/bin/python vectorizer/supplement_ocr_boxes.py jz_xihan cq_chunqiu hb_qing --scale 3 --tile 400 --out ocr_supplement_3x.json --force
+.venv-ocr/bin/python vectorizer/supplement_ocr_boxes.py --merge jz_xihan cq_chunqiu hb_qing
+.venv-ocr/bin/python vectorizer/run_text_removal_stage.py jz_xihan cq_chunqiu hb_qing
+.venv-ocr/bin/python vectorizer/build_text_removal_compare.py
+
 # 2) 先跑一遍配准，生成/刷新 graticule_verified_px.json
 .venv-ocr/bin/python vectorizer/run_georef_stage.py jz_xihan cq_chunqiu hb_qing
 
@@ -115,6 +125,7 @@ export TMPDIR=/home/leishu/workspace/.tmp
 注：阶段 3 会复用 `georef_debug.json` 里缓存的四边框经纬度 OCR 读数；改了边框读数代码或替换原图时，在步骤 2/4 加 `--force` 忽略该缓存。阶段 3 配准失败时会删除旧的 `*.geojson` 与 `graticule_verified_px.json`，并在 `meta.json` 写 `georefOk=false` / `artifactsValid=false`，下游不会再误用。
 
 打开 `vectorizer/out/benchmark_review/index.html` 可并排核对原图、纯矢量 SVG 与配准结果，无需启动服务器。
+打开 `vectorizer/out/text_removal_compare/index.html` 可查看三图「原图 vs 去字后」对照（滑块对比、擦除掩膜叠加、局部 1:1 检视）。
 
 **单图产物**位于 `vectorizer/out/<slug>/`：
 
@@ -124,6 +135,8 @@ export TMPDIR=/home/leishu/workspace/.tmp
 - `qc_report.json` / `qc_id_snapshot.json`：report-only 质检报告（status 仅 pass/warn）与稳定 id 快照
 - `relations.json`：青/棕字水系挂接与黑字弱关联（不含政区面化）
 - `ocr_items.json` / `labels_pixel.json` / `lines_pixel.json` / `polygons_pixel.json` / `boxes.json`：阶段缓存（线/面缓存含稳定 `id`、`px_ref`、`px_bbox`、`conf`）
+- `text_removed.png` / `text_removed.jpg` / `text_removal_mask.png` / `text_removal_stats.json`：去字底图、擦除掩膜与统计
+- `ocr_supplement_items.json`（含分轮 `ocr_supplement_2x/3x.json`）：去字用补检框（不改阶段 1 缓存）
 - `full_vector.jpg` / `overlay_blend.jpg` / `georef_check.jpg` / `ocr_check_compare.jpg` 等核对图
 
 ### B. 多图矢量 Web 服务（`web/`）
