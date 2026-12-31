@@ -32,9 +32,20 @@ def main() -> None:
         rel, title = profiles.get_target(slug)
         note = p.get("note", "")
         d = OUT / slug
-        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        meta_path = d / "meta.json"
+        if not meta_path.exists():
+            print(f"[skip] {slug}: 缺少 meta.json")
+            continue
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        # 配准失败的图幅不进入地理验收页（无 GeoJSON / boundsWgs84）
+        if not meta.get("georefOk"):
+            print(f"[skip] {slug}: 配准未通过（georefOk=false）")
+            continue
+        if not (d / "vector_pixel.svg").exists():
+            print(f"[skip] {slug}: 缺少 vector_pixel.svg")
+            continue
         svg_text = (d / "vector_pixel.svg").read_text(encoding="utf-8")
-        st = meta["georef"]
+        st = meta.get("georef", {})
         items.append({
             "slug": slug,
             "title": title,
@@ -51,9 +62,16 @@ def main() -> None:
                 "latArcCoverage": st.get("latArcCoverage"),
             },
             "svg": svg_text,
-            "origImg": _img_data_uri(d / "original_preview.jpg", max_w=1500, quality=85),
-            "georefImg": _img_data_uri(d / "georef_check.jpg", max_w=1600, quality=86),
+            "origImg": _img_data_uri(d / "original_preview.jpg", max_w=1500, quality=85) if (d / "original_preview.jpg").exists() else "",
+            "georefImg": _img_data_uri(d / "georef_check.jpg", max_w=1600, quality=86) if (d / "georef_check.jpg").exists() else "",
         })
+
+    if not items:
+        stale_html = out_dir / "index.html"
+        if stale_html.exists():
+            stale_html.unlink()
+        print("[skip] 没有可展示的配准通过图幅，未生成验收页")
+        return
 
     payload = json.dumps(items, ensure_ascii=False).replace("</script>", "<\\/script>")
     html = HTML_TEMPLATE.replace("__PAYLOAD__", payload)
@@ -130,6 +148,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <label><input type="checkbox" data-layer="lakes" checked><span class="swatch" style="background:#b5e3f5;border:1px solid #6aa"></span>蓝色湖泊</label>
         <label><input type="checkbox" data-layer="boundary-major" checked><span class="swatch" style="background:#7e3a96"></span>紫界/主界</label>
         <label><input type="checkbox" data-layer="river" checked><span class="swatch" style="background:#00a2cc"></span>古河道(青)</label>
+        <label><input type="checkbox" data-layer="swamp" checked><span class="swatch" style="background:repeating-linear-gradient(90deg,#2e9b8a 0 4px,transparent 4px 6px)"></span>沼泽(蓝虚线)</label>
         <label><input type="checkbox" data-layer="river-brown" checked><span class="swatch" style="background:#a6762a"></span>今河流(棕实线)</label>
         <label><input type="checkbox" data-layer="boundary-admin" checked><span class="swatch" style="background:repeating-linear-gradient(90deg,#845a2a 0 4px,transparent 4px 6px)"></span>行政界(棕点划)</label>
         <label><input type="checkbox" data-layer="coastline-modern" checked><span class="swatch" style="background:#76522a"></span>今海岸线</label>
@@ -212,6 +231,7 @@ function applyLayersAndAlpha() {
       'lakes': ['#lakes'],
       'boundary-major': ['#boundary-major'],
       'river': ['#river'],
+      'swamp': ['#swamp'],
       'river-brown': ['#river-brown'],
       'boundary-admin': ['#boundary-admin'],
       'coastline-modern': ['#coastline-modern'],

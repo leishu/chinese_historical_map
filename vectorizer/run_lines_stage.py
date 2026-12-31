@@ -2,11 +2,13 @@
 """运行线条与色块提取阶段（读取 OCR 阶段缓存的文字掩膜与框信息），输出缓存与检查图。
 
 体例规则（用户确认）：
-- 青色线/字=古河道/历史水系；棕色细实线+旁字=今河流（river-brown 单列层）；棕色点横线=行政界线（boundary-admin）；
+- 青色线/字=古河道/历史水系；蓝色短横虚线簇=沼泽（swamp）；
+- 棕色细实线+旁字=今河流（river-brown 单列层）；棕色点横线=行政界线（boundary-admin）；
 - 蓝色面=湖泊（lake）；附图框内部独立矢量化（region=inset）；图例框保留全部文字与符号色块（region=legend）。
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import time
@@ -23,8 +25,53 @@ import frame_grid as fg
 import profiles
 from render_preview import render_vector_canvas
 
-ROOT = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
 OUT_ROOT = ROOT / "vectorizer" / "out"
+
+CACHE_META_NAME = "lines_cache_meta.json"
+# 缓存格式/语义版本；算法代码指纹已自动纳入 lines_cache_key，只有缓存结构变化才需递增
+CACHE_VERSION = 2
+# 阶段 2 线条/多边形提取依赖的算法模块，文件内容哈希自动随代码修改失效旧缓存
+# （含入口脚本自身：图例符号提取、湖滩晕线过滤等后处理逻辑仍在 run_lines_stage.py 内）
+CACHE_CODE_FILES = ("lines.py", "graticule.py", "core.py", "frame_grid.py", "run_lines_stage.py")
+
+
+def _file_digest(path: Path) -> str | None:
+    """不存在返回 None，存在返回文件 SHA-256（用于缓存失效判定）。"""
+    if not path.exists():
+        return None
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _write_json_atomic(path: Path, data) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def lines_cache_key(slug: str, rel_path: str, inner: tuple, boxes: list[dict], out_dir: Path) -> str:
+    """阶段 2 缓存键：覆盖配置、算法代码、knownBoxes/boxes、外框、OCR 结果与精验网格等全部输入。"""
+    payload = {
+        "version": CACHE_VERSION,
+        "slug": slug,
+        "sourceImage": rel_path,
+        "sourceSha256": _file_digest(ROOT / "original" / rel_path),
+        "profilesSha256": _file_digest(profiles.CONFIG_PATH),
+        "codeSha256": {fn: _file_digest(HERE / fn) for fn in CACHE_CODE_FILES},
+        "inner": list(inner),
+        "boxes": boxes,
+        "textMaskSha256": _file_digest(out_dir / "text_mask.png"),
+        "ocrItemsSha256": _file_digest(out_dir / "ocr_items.json"),
+        "verifiedGridSha256": _file_digest(out_dir / "graticule_verified_px.json"),
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
 
 
 def classify_boxes(boxes: list[dict], labels: list[dict]) -> list[dict]:
@@ -131,8 +178,12 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
     except Exception as e:
         print(f"[{slug}] outer frame fallback: {e}")
 
+    # 附注框来源优先级：profiles.yaml 的 knownBoxes（人工确认）> boxes.json 缓存 > 自动检测
+    known_boxes = profiles.get_known_boxes(slug)
     boxes_cache = out_dir / "boxes.json"
-    if boxes_cache.exists():
+    if known_boxes:
+        boxes = fg.boxes_from_known(known_boxes, w, h)
+    elif boxes_cache.exists():
         boxes = json.loads(boxes_cache.read_text(encoding="utf-8"))
     else:
         boxes = fg.detect_inner_boxes(bgr, inner)
@@ -145,13 +196,31 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
 
     lines_cache = out_dir / "lines_pixel.json"
     polys_cache = out_dir / "polygons_pixel.json"
-    if not force and lines_cache.exists() and polys_cache.exists():
-        ldata = json.loads(lines_cache.read_text(encoding="utf-8"))
-        tlines = [(it["kind"], shape(it["geometry"]), it["width"], it.get("region", "main")) for it in ldata]
-        pdata = json.loads(polys_cache.read_text(encoding="utf-8"))
-        polys = [{"kind": it["kind"], "color": it["color"], "poly": shape(it["geometry"]), "region": it.get("region", "main")} for it in pdata]
-        stats = {"cached": True, "lines": len(tlines), "polys": len(polys)}
-    else:
+    meta_cache = out_dir / CACHE_META_NAME
+    cache_key_new = lines_cache_key(slug, rel_path, inner, boxes, out_dir)
+    cache_ok = False
+    if not force and lines_cache.exists() and polys_cache.exists() and meta_cache.exists():
+        try:
+            cache_ok = json.loads(meta_cache.read_text(encoding="utf-8")).get("_cache_key") == cache_key_new
+        except Exception:
+            cache_ok = False
+    if cache_ok:
+        try:
+            ldata = json.loads(lines_cache.read_text(encoding="utf-8"))
+            tlines = [(it["kind"], shape(it["geometry"]), it["width"], it.get("region", "main")) for it in ldata]
+            pdata = json.loads(polys_cache.read_text(encoding="utf-8"))
+            polys = [{"kind": it["kind"], "color": it["color"], "poly": shape(it["geometry"]), "region": it.get("region", "main")} for it in pdata]
+            stats = {"cached": True, "lines": len(tlines), "polys": len(polys)}
+            print(f"[{slug}] 加载 lines/polygons 缓存（{len(tlines)}线 / {len(polys)}面）...", flush=True)
+        except Exception as e:
+            print(f"[{slug}] lines/polygons 缓存损坏（{e}），重新提取...", flush=True)
+            cache_ok = False
+    if not cache_ok:
+        # 重算前先移走旧元数据，避免中途崩溃留下一半新数据 + 旧 key 被下次误判命中
+        try:
+            meta_cache.unlink(missing_ok=True)
+        except Exception:
+            pass
         t0 = time.time()
         items_path = out_dir / "ocr_items.json"
         ocr_items = json.loads(items_path.read_text(encoding="utf-8")) if items_path.exists() else []
@@ -169,7 +238,9 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
             bgr, inner, boxes, text_mask=text_mask, ocr_items=ocr_items, region_tag="main",
             verified_grid=verified_grid, cfg=cfg,
         )
-        p_main = lines_mod.extract_polygons(bgr, inner, boxes, region_tag="main", cfg=cfg)
+        p_main = lines_mod.extract_polygons(
+            bgr, inner, boxes, region_tag="main", cfg=cfg, text_mask=text_mask,
+        )
         # 剔除湖沼水面内的短水平晕线符号（点彩湖滩上的短青横线，不是河道）
         lake_geoms = [p["poly"] for p in p_main if p["kind"] == "lake"]
         if lake_geoms:
@@ -189,7 +260,13 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
             if b.get("boxType", "inset") != "inset":
                 continue
             x0, y0, x1, y1 = [int(round(v)) for v in b["bboxPx"]]
-            sx0, sy0, sx1, sy1 = x0 + inset_pad, y0 + inset_pad, x1 - inset_pad, y1 - inset_pad
+            # 先在整个附注框内检出青色内图框（neatline），再裁剪到框内内容区，避免图框边线被当河道
+            sx0, sy0, sx1, sy1 = fg.inset_content_bbox(
+                bgr, (x0, y0, x1, y1),
+                cyan_cfg=cfg.get("river_cyan"),
+                cfg=cfg.get("neatline_erase"),
+                fallback_pad=inset_pad,
+            )
             if sx1 - sx0 < 40 or sy1 - sy0 < 40:
                 continue
             crop = bgr[sy0:sy1, sx0:sx1]
@@ -211,7 +288,9 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
                 crop, sub_inner, [], text_mask=sub_tm, ocr_items=sub_ocr, region_tag="inset",
                 verified_grid=None, cfg=cfg,
             )
-            it_p = lines_mod.extract_polygons(crop, sub_inner, [], region_tag="inset", cfg=cfg)
+            it_p = lines_mod.extract_polygons(
+                crop, sub_inner, [], region_tag="inset", cfg=cfg, text_mask=sub_tm,
+            )
             for k, ls, wd, rg in it_t:
                 ls_g = shapely.transform(ls, lambda x, y: (x + sx0, y + sy0), interleaved=False)
                 tlines.append((k, ls_g, wd, "inset"))
@@ -227,17 +306,17 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
                 polys.extend(sym_polys)
                 stats_all["legend_symbols"] = len(sym_polys)
 
-        tlines = [(k, ls, wd, rg) for k, ls, wd, rg in tlines if not ls.is_empty and ls.length >= 5]
+        # 沼泽短横本身就短（3~18px），不能按普通线最小长度 5px 截掉；仅过滤退化空线
+        tlines = [
+            (k, ls, wd, rg) for k, ls, wd, rg in tlines
+            if not ls.is_empty and (ls.length >= 5 or (k == "swamp" and ls.length >= 1.0))
+        ]
         polys = [p for p in polys if not p["poly"].is_empty and p["poly"].area >= 20]
         stats = {"regions": stats_all, "totalLines": len(tlines), "totalPolys": len(polys), "elapsedSec": round(time.time() - t0, 2)}
-        lines_cache.write_text(
-            json.dumps([{"kind": k, "width": wd, "region": rg, "geometry": mapping(ls)} for k, ls, wd, rg in tlines]),
-            encoding="utf-8",
-        )
-        polys_cache.write_text(
-            json.dumps([{"kind": p["kind"], "color": p["color"], "region": p.get("region", "main"), "geometry": mapping(p["poly"])} for p in polys]),
-            encoding="utf-8",
-        )
+        _write_json_atomic(lines_cache, [{"kind": k, "width": wd, "region": rg, "geometry": mapping(ls)} for k, ls, wd, rg in tlines])
+        _write_json_atomic(polys_cache, [{"kind": p["kind"], "color": p["color"], "region": p.get("region", "main"), "geometry": mapping(p["poly"])} for p in polys])
+        # 元数据最后落盘，避免中途失败留下“看似有效”的缓存
+        _write_json_atomic(meta_cache, {"_cache_key": cache_key_new, "stats": stats})
     print(f"[{slug}] lines+polys stats: {stats}", flush=True)
 
     # 预览：0.5x 全图对比 + 1:1 局部对比

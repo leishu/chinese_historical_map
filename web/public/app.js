@@ -10,6 +10,7 @@ const LAYER_DEFS = [
   { group: '面状要素', key: 'lakes', label: '蓝色湖泊 / 水面', color: '#b5e3f5', svgIds: ['lakes'], geoIds: ['poly-lake', 'poly-water'] },
   { group: '线状要素', key: 'boundary-major', label: '紫界 / 主政区界', color: '#7e3a96', svgIds: ['boundary-major'], geoIds: ['line-boundary-major'] },
   { group: '线状要素', key: 'river', label: '古河道（青）', color: '#00a2cc', svgIds: ['river'], geoIds: ['line-river'] },
+  { group: '线状要素', key: 'swamp', label: '沼泽（蓝虚线）', color: '#2e9b8a', svgIds: ['swamp'], geoIds: ['line-swamp'] },
   { group: '线状要素', key: 'river-brown', label: '今河流（棕实线）', color: '#a6762a', svgIds: ['river-brown'], geoIds: ['line-river-brown'] },
   { group: '线状要素', key: 'boundary-admin', label: '行政界（棕点划）', color: '#845a2a', dash: true, svgIds: ['boundary-admin'], geoIds: ['line-boundary-admin'] },
   { group: '线状要素', key: 'coastline-modern', label: '今海岸线', color: '#76522a', svgIds: ['coastline-modern'], geoIds: ['line-coastline-modern'] },
@@ -25,6 +26,7 @@ const LAYER_DEFS = [
 const LINE_STYLE = {
   'boundary-major': { color: '#7e3a96', width: [3.5, 5.5] },
   'river': { color: '#00a2cc', width: [1.8, 3.2] },
+  'swamp': { color: '#2e9b8a', width: [1.2, 2.2] },
   'river-brown': { color: '#a6762a', width: [1.4, 2.6] },
   'boundary-admin': { color: '#845a2a', width: [2, 3.4], dash: [5, 3] },
   'coastline-modern': { color: '#76522a', width: [1.6, 2.8] },
@@ -45,6 +47,7 @@ const state = {
   labels: [],
   labelCoords: [],
   highlighted: null,
+  geoWarning: '',
   svgCache: new Map(),
   transform: { scale: 1, tx: 0, ty: 0 },
   panZoom: null,
@@ -111,7 +114,7 @@ function renderInfo() {
     <div class="info-title">${escapeHtml(m.title)}</div>
     <div class="info-meta">
       原图：<b>${escapeHtml(m.sourceImage)}</b> · ${m.pixelSize ? m.pixelSize.join(' × ') : '?'} px<br>
-      配准：<span class="badge ${qClass}" title="按边框位置残差分档：high <2/6px，good <5/12px，fair 为勉强通过需复核">${escapeHtml(qLabel)}</span>
+      配准：<span class="badge ${qClass}" title="按边框位置残差分档（阈值见 vectorizer/profiles.yaml 的 georef_quality_tiers），fair 为勉强通过需复核">${escapeHtml(qLabel)}</span>
       ${g.method ? escapeHtml(g.method) : ''} · 边界残差中位 <b>${res.medianAbs ?? '-'}</b> / 最大 <b>${res.maxAbs ?? '-'}</b> px<br>
       经纬度范围：${m.boundsWgs84 ? m.boundsWgs84.map((v) => v.toFixed(2)).join(', ') : '-'}
     </div>
@@ -191,18 +194,24 @@ function initMap() {
     const el = $('#cursorCoord');
     if (el) el.textContent = `${e.lngLat.lng.toFixed(4)}°E, ${e.lngLat.lat.toFixed(4)}°N`;
   });
+  // 点击详情统一在 onMapClick 内处理：先命中画布文字，再回退到 queryRenderedFeatures 查线面，
+  // 全局只绑一次，避免每次切图重新 addLayer 后重复注册监听。
   state.map.on('click', onMapClick);
 }
 
 async function loadGeoLayers() {
   const map = state.map;
   const slug = state.slug;
+  const emptyFC = { type: 'FeatureCollection', features: [] };
   const [polygons, lines, graticule, labels] = await Promise.all([
-    fetchJson(dataUrl(slug, 'polygons.geojson')),
-    fetchJson(dataUrl(slug, 'lines.geojson')),
+    fetchJson(dataUrl(slug, 'polygons.geojson')).catch(() => null),
+    fetchJson(dataUrl(slug, 'lines.geojson')).catch(() => null),
     fetchJson(dataUrl(slug, 'graticule.geojson')).catch(() => null),
-    fetchJson(dataUrl(slug, 'labels.geojson')),
+    fetchJson(dataUrl(slug, 'labels.geojson')).catch(() => null),
   ]);
+  state.geoWarning = (!polygons || !lines || !labels)
+    ? `${slug} 缺少主图地理矢量（可能配准未通过），仅显示原图与像素矢量`
+    : '';
 
   // 清理旧图层与源
   for (const id of listDynamicLayerIds()) {
@@ -212,20 +221,22 @@ async function loadGeoLayers() {
     if (map.getSource(id)) map.removeSource(id);
   }
 
-  map.addSource('polygons', { type: 'geojson', data: polygons });
-  map.addSource('lines', { type: 'geojson', data: lines });
+  map.addSource('polygons', { type: 'geojson', data: polygons || emptyFC });
+  map.addSource('lines', { type: 'geojson', data: lines || emptyFC });
   if (graticule) map.addSource('graticule', { type: 'geojson', data: graticule });
 
-  // 原图四角叠加
-  map.addSource('orig-image', {
-    type: 'image',
-    url: dataUrl(slug, 'original_preview.jpg'),
-    coordinates: state.meta.cornersWgs84,
-  });
-  map.addLayer({
-    id: 'orig-image', type: 'raster', source: 'orig-image',
-    paint: { 'raster-opacity': state.origStrength / 100, 'raster-fade-duration': 0 },
-  });
+  // 原图四角叠加（无配准结果时跳过）
+  if (state.meta?.cornersWgs84) {
+    map.addSource('orig-image', {
+      type: 'image',
+      url: dataUrl(slug, 'original_preview.jpg'),
+      coordinates: state.meta.cornersWgs84,
+    });
+    map.addLayer({
+      id: 'orig-image', type: 'raster', source: 'orig-image',
+      paint: { 'raster-opacity': state.origStrength / 100, 'raster-fade-duration': 0 },
+    });
+  }
 
   const polyLayers = [
     ['poly-land', ['land-primary', 'land-secondary'], 0.88],
@@ -260,15 +271,7 @@ async function loadGeoLayers() {
     });
   }
 
-  // 线面要素点击详情
-  for (const id of listDynamicLayerIds().filter((i) => i.startsWith('line-') || i.startsWith('poly-'))) {
-    map.on('click', id, (e) => {
-      if (!e.features?.length) return;
-      showFeatureDetail(e.features[0], e.lngLat);
-    });
-  }
-
-  state.labels = labels.features.map((f) => ({
+  state.labels = (labels?.features || []).map((f) => ({
     ...f.properties,
     coord: f.geometry.coordinates,
   }));
@@ -374,7 +377,17 @@ function onMapClick(e) {
     state.highlighted = best;
     scheduleLabelDraw();
     showFeatureDetail({ properties: best, geometry: { type: 'Point', coordinates: best.coord } }, e.lngLat);
+    return;
   }
+  const map = state.map;
+  if (!map) return;
+  const ids = listDynamicLayerIds().filter((i) =>
+    (i.startsWith('line-') || i.startsWith('poly-'))
+    && map.getLayer(i)
+    && map.getLayoutProperty(i, 'visibility') !== 'none');
+  if (!ids.length) return;
+  const feats = map.queryRenderedFeatures(e.point, { layers: ids });
+  if (feats.length) showFeatureDetail(feats[0], e.lngLat);
 }
 
 function showFeatureDetail(feature, lngLat) {
@@ -551,7 +564,8 @@ function setMode(mode) {
       $('#imgView').hidden = false;
       showImageView('original_preview.jpg');
     }
-    setStatus(`${state.meta.title} · ${({ geo: '地理矢量', svg: '像素矢量', side: '并排对比', georef: '配准核查', original: '原图' })[mode]}`);
+    const warn = mode === 'geo' && state.geoWarning ? ` · ${state.geoWarning}` : '';
+    setStatus(`${state.meta.title} · ${({ geo: '地理矢量', svg: '像素矢量', side: '并排对比', georef: '配准核查', original: '原图' })[mode]}${warn}`);
   };
   run().catch((err) => setStatus(`视图加载失败：${err.message}`));
 }
@@ -642,7 +656,7 @@ async function main() {
     return;
   }
   if (!state.maps.length) {
-    setStatus('vectorizer/out 下没有可展示的图幅（缺少 meta.json）');
+    setStatus('vectorizer/out 下没有可展示的图幅（需配准通过且主图 GeoJSON 齐备）');
     return;
   }
   await loadMap(state.maps[0].slug);

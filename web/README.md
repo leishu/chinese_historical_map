@@ -34,7 +34,7 @@ npm start                 # 或 node server.mjs
 
 ## 图层与交互
 
-- 图层开关分面状、线状、文字、参考四组，与 `vectorizer/DESIGN.md` §3 的体例一一对应：`boundary-major` 紫界、`river` 古河道、`river-brown` 今河流、`boundary-admin` 行政界、`coastline-modern/ancient` 今/古海岸、`labels-black/brown/cyan` 按字色分层。
+- 图层开关分面状、线状、文字、参考四组，与 `vectorizer/DESIGN.md` §3 的体例一一对应：`boundary-major` 紫界、`river` 古河道、`swamp` 沼泽（蓝虚线）、`river-brown` 今河流、`boundary-admin` 行政界、`coastline-modern/ancient` 今/古海岸、`labels-black/brown/cyan` 按字色分层。
 - 地名检索实时过滤 `labels.geojson`，点击结果飞到对应位置并高亮、显示属性详情。
 - 「下载」菜单提供 GeoJSON、SVG、meta.json 与核对图直链。
 

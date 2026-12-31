@@ -1,13 +1,17 @@
 """非 OCR 线条与色块提取（v6）：
 - 水体分层：海水(water) 与 蓝色湖泊(lake) 分开提取（解决中小湖被大核中值滤波抹掉的问题）
-- 线型语义：紫主政区界(boundary-major)、青古河道(river)、棕实线今河流(river-brown)、
-  棕点横线行政界(boundary-admin)、今海岸线(coastline-modern)、古海岸线高置信弧段(coastline-ancient)
+- 线型语义：紫主政区界(boundary-major)、青古河道(river)、蓝短横虚线沼泽(swamp)、
+  棕实线今河流(river-brown)、棕点横线行政界(boundary-admin)、今海岸线(coastline-modern)、
+  古海岸线高置信弧段(coastline-ancient)
 - 支持区域掩膜（附图内部单独矢量化）与配准验证网格折线精擦除。
 """
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
+import shapely
 from scipy import ndimage
 from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
@@ -16,6 +20,7 @@ from shapely import make_valid
 import core
 import frame_grid as fg
 import graticule
+import profiles
 
 
 def unpack_tline(t):
@@ -64,18 +69,52 @@ def purple_band_mask(purple_core: np.ndarray, scale: float) -> np.ndarray:
     return remove_small_components(band, int(60 * scale))
 
 
-def brown_candidate_mask(bgr: np.ndarray, exclude_mask: np.ndarray) -> np.ndarray:
+def brown_candidate_mask(bgr: np.ndarray, exclude_mask: np.ndarray, cfg: dict | None = None) -> np.ndarray:
+    """棕色线高置信核心掩膜；阈值由 profiles.yaml 的 river_brown 分支提供（c.get 数值仅为未传 cfg 时的兜底默认值）。"""
+    c = cfg or {}
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     L, a, b = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
     s = hsv[:, :, 1]
-    m = (b - a > 14) & (L < 202) & (s > 48) & (L > 48)
+    m = (
+        (b - a > c.get("b_minus_a_gt", 14))
+        & (L < c.get("L_lt", 202))
+        & (s > c.get("s_gt", 48))
+        & (L > c.get("L_gt", 48))
+    )
     m &= exclude_mask <= 0
     return m.astype(np.uint8)
 
 
-def _drop_grid_parallel_lines(lines: list[LineString], grid_polys: list, min_frac: float = 0.72, tol_px: float = 6.5) -> list[LineString]:
-    """剔除大部分长度贴合经纬网折线的伪线。"""
+def brown_low_mask(bgr: np.ndarray, exclude_mask: np.ndarray, cfg: dict | None = None) -> np.ndarray:
+    """棕色线低阈值掩膜（hysteresis 扩展用）：只在与高置信核心连通处生长。"""
+    c = cfg or {}
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    L, a, b = lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
+    s = hsv[:, :, 1]
+    m = (
+        (b - a > c.get("low_b_minus_a_gt", 8))
+        & (L < c.get("low_L_lt", 226))
+        & (s > c.get("low_s_gt", 30))
+        & (L > c.get("low_L_gt", 38))
+    )
+    m &= exclude_mask <= 0
+    return m.astype(np.uint8)
+
+
+def _drop_grid_parallel_lines(
+    lines: list[LineString],
+    grid_polys: list,
+    min_frac: float = 0.72,
+    tol_px: float = 6.5,
+    keep_curved_px: float = 9.0,
+) -> list[LineString]:
+    """剔除大部分长度贴合经纬网折线的伪线。
+
+    keep_curved_px>0 时，弯曲（弦偏差大于该值）的线即使贴着网格也不剔除，
+    避免与经纬网平行的弯曲古河道被整段删掉。
+    """
     grid_geoms = []
     for g in grid_polys:
         coords = g.coords if hasattr(g, "coords") else g
@@ -87,6 +126,17 @@ def _drop_grid_parallel_lines(lines: list[LineString], grid_polys: list, min_fra
         if ls.length < 150 or grid_u is None:
             out.append(ls)
             continue
+        if keep_curved_px > 0:
+            coords = np.array(ls.coords)
+            chord_v = coords[-1] - coords[0]
+            clen = float(np.hypot(chord_v[0], chord_v[1]))
+            if clen > 1:
+                dev = np.abs(
+                    chord_v[0] * (coords[:, 1] - coords[0][1]) - chord_v[1] * (coords[:, 0] - coords[0][0])
+                ) / clen
+                if float(np.max(dev)) > keep_curved_px:
+                    out.append(ls)
+                    continue
         minx, miny, maxx, maxy = ls.bounds
         drop_len = 0.0
         for bg in grid_geoms:
@@ -164,7 +214,6 @@ def _lake_mask(
     valid_full: np.ndarray,
     water_full_m: np.ndarray,
     sea_polys: list | None = None,
-    min_area: float = 280.0,
     cfg: dict | None = None,
 ) -> np.ndarray:
     """蓝色湖泊水面提取。
@@ -173,6 +222,10 @@ def _lake_mask(
     - 湖水（含点彩晕线区）`b-r > 10`、`g-r > 24`、`b-g > -35`；
     - 绿陆地 `b-r≈-48`、黄褐滩地 `b-r≈-25`、青河道 `b-r≈-30~-79`、棕线抗锯齿边 `b-r<8` 均被排除；
     - 省外浅蓝纸背景 `g-r≈14<24` 被排除；外海通过 `sea_polys` 显式扣除。
+
+    这里只做颜色/形态学门禁，**不做最小面积过滤**：最小面积由调用方在轮廓阶段按简化后
+    多边形面积统一用 `lake.min_area`（主图）/`lake.min_area_inset`（附图）判定，
+    像素连通域面积仅用于形态学形状过滤，不参与面积准入，避免两套口径或硬编码上限截断配置。
     """
     c = cfg or {}
     h, w = bgr.shape[:2]
@@ -207,7 +260,7 @@ def _lake_mask(
     k_ero = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
     for i in range(1, n):
         x, y, ww, hh, area = st[i]
-        if area < min_area or area > max_lake_area:
+        if area > max_lake_area:
             continue
         if max(ww, hh) / max(1, min(ww, hh)) > 14.0 and area < 9000:
             continue
@@ -223,6 +276,174 @@ def _lake_mask(
             continue
         out[y : y + hh, x : x + ww][comp_u > 0] = 1
     return out
+
+
+def _tan_lake_mask(
+    bgr: np.ndarray,
+    valid_full: np.ndarray,
+    text_mask: np.ndarray | None = None,
+    cfg: dict | None = None,
+) -> np.ndarray:
+    """浅棕/棕色水体（云梦泽褐色水面、咸海等暖色湖面）候选掩膜。
+
+    颜色阈值只负责召回候选，必须再经内部孔洞回填、腐蚀厚度、长宽比、
+    凸包实心度/外接框填充度与文字掩膜重叠率过滤，避免把棕字/纸边当湖泊。
+    """
+    c = cfg or {}
+    h, w = bgr.shape[:2]
+    sm = cv2.medianBlur(bgr, 3)
+    b, g, r = [sm[:, :, i].astype(np.float32) for i in range(3)]
+    hsv = cv2.cvtColor(sm, cv2.COLOR_BGR2HSV).astype(np.float32)
+    H, S = hsv[:, :, 0], hsv[:, :, 1]
+    lab = cv2.cvtColor(sm, cv2.COLOR_BGR2LAB).astype(np.float32)
+    L = lab[:, :, 0]
+    a = lab[:, :, 1] - 128.0
+    bb = lab[:, :, 2] - 128.0
+    m = (
+        (H > c.get("tan_h_lo", 14.0))
+        & (H < c.get("tan_h_hi", 45.0))
+        & (S < c.get("tan_s_lt", 118.0))
+        & (L > c.get("tan_L_gt", 152.0))
+        & (L < c.get("tan_L_lt", 224.0))
+        & (a > c.get("tan_a_gt", -8.5))
+        & (a < c.get("tan_a_lt", 12.0))
+        & (bb > c.get("tan_b_lab_gt", 5.0))
+        & (bb < c.get("tan_b_lab_lt", 36.0))
+        & (r - b > c.get("tan_r_minus_b_gt", 12.0))
+        & (g - b > c.get("tan_g_minus_b_gt", 8.0))
+        & (r - g > c.get("tan_r_minus_g_gt", -10.0))
+        & (r - g < c.get("tan_r_minus_g_lt", 28.0))
+        & (valid_full > 0)
+    ).astype(np.uint8) * 255
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    p = np.pad(m, 1, constant_values=0)
+    cv2.floodFill(p, None, (0, 0), 128)
+    holes = (p[1:-1, 1:-1] == 0).astype(np.uint8)
+    nn, ll, ss, _ = cv2.connectedComponentsWithStats(holes, 8)
+    fill_hole = float(c.get("tan_fill_hole", 180.0))
+    for i in range(1, nn):
+        if ss[i, 4] <= fill_hole:
+            m[ll == i] = 255
+    n, lab_cc, st, _ = cv2.connectedComponentsWithStats(m, 8)
+    out = np.zeros((h, w), np.uint8)
+    min_area = float(c.get("tan_pixel_min_area", 80.0))
+    max_area = float(c.get("max_area_frac", 0.05)) * w * h
+    k_ero = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    for i in range(1, n):
+        x, y, ww, hh, area = [int(v) for v in st[i]]
+        if area < min_area or area > max_area:
+            continue
+        if max(ww, hh) / max(1, min(ww, hh)) > 14.0 and area < 4000:
+            continue
+        comp = lab_cc[y : y + hh, x : x + ww] == i
+        if text_mask is not None:
+            tm = text_mask[y : y + hh, x : x + ww] > 0
+            ov = float((comp & tm).sum()) / max(1, area)
+            if ov > float(c.get("tan_text_overlap_max", 0.55)):
+                continue
+        er = cv2.erode(comp.astype(np.uint8) * 255, k_ero)
+        if int((er > 0).sum()) < float(c.get("tan_erode_min_px", 6.0)):
+            continue
+        cnts, _ = cv2.findContours(comp.astype(np.uint8) * 255, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        hull_a = cv2.contourArea(cv2.convexHull(max(cnts, key=cv2.contourArea))) if cnts else 1.0
+        sol = area / max(1.0, hull_a)
+        ext = area / max(1.0, ww * hh)
+        if sol < float(c.get("tan_min_solidity", 0.35)) and ext < float(c.get("tan_min_extent", 0.22)):
+            continue
+        out[y : y + hh, x : x + ww][comp] = 1
+    return out
+
+
+def _detect_swamp_dashes(
+    bgr: np.ndarray,
+    cyan_mask: np.ndarray,
+    cfg: dict | None = None,
+    scale: float = 1.0,
+) -> tuple[np.ndarray, list[LineString]]:
+    """从高置信青色掩膜中找短横虚线簇（沼泽），返回 (沼泽像素掩膜, 短横线列表)。"""
+    c = cfg or {}
+    h, w = bgr.shape[:2]
+    m = (cyan_mask > 0).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, 8)
+    min_w = int(c.get("min_dash_w", 3))
+    max_w = max(min_w, int(round(float(c.get("max_dash_w_scale", 18.0)) * scale)))
+    max_h = max(2, int(round(float(c.get("max_dash_h_scale", 4.0)) * scale)))
+    min_area = int(c.get("min_dash_area", 3))
+    min_fill = float(c.get("min_fill", 0.32))
+    h_lo, h_hi = float(c.get("h_lo", 50.0)), float(c.get("h_hi", 100.0))
+    s_gt = float(c.get("s_gt", 30.0))
+    gb_gt = float(c.get("g_minus_b_gt", 3.0))
+    gr_gt = float(c.get("g_minus_r_gt", 35.0))
+    br_gt = float(c.get("b_minus_r_gt", 12.0))
+    g_gt, g_lt = float(c.get("g_gt", 110.0)), float(c.get("g_lt", 240.0))
+    cands: list[tuple[int, int, int, int, int]] = []
+    for i in range(1, n):
+        x, y, ww, hh, area = [int(v) for v in st[i]]
+        if ww < min_w or ww > max_w or hh > max_h or area < min_area:
+            continue
+        if area / max(1, ww * hh) < min_fill:
+            continue
+        comp = lab[y : y + hh, x : x + ww] == i
+        sub = bgr[y : y + hh, x : x + ww][comp]
+        if sub.size == 0:
+            continue
+        b, g, r = sub.mean(0)
+        hsv = cv2.cvtColor(sub.reshape(-1, 1, 3).astype(np.uint8), cv2.COLOR_BGR2HSV).reshape(-1, 3)
+        hmean, smean = float(hsv[:, 0].mean()), float(hsv[:, 1].mean())
+        if not (
+            g - b >= gb_gt
+            and g - r >= gr_gt
+            and b - r >= br_gt
+            and h_lo <= hmean <= h_hi
+            and smean >= s_gt
+            and g_gt <= g <= g_lt
+        ):
+            continue
+        cands.append((i, x, y, ww, hh))
+    swamp_mask = np.zeros((h, w), np.uint8)
+    swamp_lines: list[LineString] = []
+    if not cands:
+        return swamp_mask, swamp_lines
+    cand_mask = np.zeros((h, w), np.uint8)
+    for i, x, y, ww, hh in cands:
+        cand_mask[y : y + hh, x : x + ww][lab[y : y + hh, x : x + ww] == i] = 1
+    r_px = max(1, int(round(float(c.get("cluster_radius_scale", 12.0)) * scale)))
+    dil = cv2.dilate(cand_mask, core.disk_kernel(r_px))
+    nn, ll, _, _ = cv2.connectedComponentsWithStats(dil, 8)
+    clusters: dict[int, list[tuple[int, int, int, int, int]]] = {}
+    for cand in cands:
+        _, x, y, ww, hh = cand
+        cx, cy = min(w - 1, x + ww // 2), min(h - 1, y + hh // 2)
+        k = int(ll[cy, cx])
+        if k > 0:
+            clusters.setdefault(k, []).append(cand)
+    min_dashes = int(c.get("cluster_min_dashes", 40))
+    for arr in clusters.values():
+        if len(arr) < min_dashes:
+            continue
+        for i, x, y, ww, hh in arr:
+            comp = lab[y : y + hh, x : x + ww] == i
+            swamp_mask[y : y + hh, x : x + ww][comp] = 1
+            pts = np.column_stack(np.where(comp))[:, ::-1].astype(np.float32)
+            p1 = p2 = None
+            if len(pts) >= 2:
+                vx, vy, x0, y0 = [float(v) for v in cv2.fitLine(pts, cv2.DIST_L2, 0, 0.01, 0.01).ravel()]
+                nv = math.hypot(vx, vy)
+                if nv > 1e-6:
+                    vx, vy = vx / nv, vy / nv
+                    proj = (pts[:, 0] - x0) * vx + (pts[:, 1] - y0) * vy
+                    xa, ya = x0 + vx * float(proj.min()), y0 + vy * float(proj.min())
+                    xb, yb = x0 + vx * float(proj.max()), y0 + vy * float(proj.max())
+                    if math.hypot(xb - xa, yb - ya) >= 1.0:
+                        p1 = (x + xa, y + ya)
+                        p2 = (x + xb, y + yb)
+            if p1 is None:
+                cy_local = float(pts[:, 1].mean()) if len(pts) else hh / 2.0
+                p1 = (float(x), y + cy_local)
+                p2 = (float(x + ww - 1), y + cy_local)
+            swamp_lines.append(LineString([p1, p2]))
+    return swamp_mask, swamp_lines
 
 
 def extract_lines(
@@ -242,7 +463,22 @@ def extract_lines(
     c = cfg or {}
     purple_cfg = c.get("purple_core")
     sea_cfg = c.get("sea")
-    bs_cfg = c.get("brown_split")
+    lake_cfg = c.get("lake")
+    bs_cfg = c.get("brown_split") or {}
+    rv_cfg = c.get("river_cyan") or {}
+    br_cfg = c.get("river_brown") or {}
+    swamp_cfg = c.get("swamp") or {}
+    neat_cfg = c.get("neatline_erase") or {}
+    grat_cfg = c.get("graticule_erase") or {}
+    grid_band_px = int(grat_cfg.get("band_px", 7))
+    grid_guard_span = int(grat_cfg.get("guard_span_px", 3))
+    ver_band_px = max(7, int(round(float(grat_cfg.get("verified_band_scale", 9.0)) * scale)))
+    # 体例开关（profiles.yaml features）：关闭则跳过整条提取分支，图层直接为空
+    do_purple = profiles.feature_enabled(c, "purple_boundary")
+    do_coast = profiles.feature_enabled(c, "coastline")
+    do_ancient_coast = profiles.feature_enabled(c, "ancient_coastline")
+    do_grat = profiles.feature_enabled(c, "graticule")
+    do_swamp = profiles.feature_enabled(c, "swamp")
 
     box_mask = fg.boxes_to_mask(boxes, (h, w), pad=int(round(4 * scale))) if region_mask is None else np.zeros((h, w), np.uint8)
     margin_in = int(round(10 * scale))
@@ -251,6 +487,10 @@ def extract_lines(
     exclude[inner[3] - margin_in :, :] = 1
     exclude[:, : inner[0] + margin_in] = 1
     exclude[:, inner[2] - margin_in :] = 1
+    if region_tag == "main":
+        # 青色内图框（neatline）在 margin_in 之外，按覆盖率扫描检出后连同邻域排除，避免被当河道
+        neat_mask = fg.neatline_exclusion_mask(bgr, inner, rv_cfg, neat_cfg, scale=scale)
+        exclude = np.clip(exclude | neat_mask, 0, 1).astype(np.uint8)
     if region_mask is not None:
         exclude[region_mask == 0] = 1
 
@@ -262,42 +502,99 @@ def extract_lines(
     tm_u = (text_mask > 0).astype(np.uint8) if text_mask is not None else np.zeros((h, w), np.uint8)
 
     # 精验网格线（来自配准阶段已验证经纬网）+ 常规追踪网格线
+    # features.graticule=false 时完全不处理经纬网（含回流精验网格擦除）
     ver_grid_u = None
-    ver_grid_lines = verified_grid or []
+    ver_grid_lines = (verified_grid or []) if do_grat else []
     if ver_grid_lines:
-        ver_grid_u = _draw_lines_mask(ver_grid_lines, (h, w), thickness=max(7, int(round(9 * scale))))
+        ver_grid_u = _draw_lines_mask(ver_grid_lines, (h, w), thickness=ver_band_px)
 
-    # 1. 紫色主政区界
-    pc = purple_core_mask(bgr, exclude, purple_cfg)
-    pb = purple_band_mask(pc, scale)
-    cyan_all = (graticule.cyan_teal_mask(bgr) & (exclude == 0)).astype(np.uint8)
-    grid_removal, grid_lines = graticule.build_grid_removal_mask(bgr, inner, exclude, return_lines=True)
-    grid_rem_all = grid_removal.copy()
-    if ver_grid_u is not None:
-        grid_rem_all = np.clip(grid_rem_all | ((ver_grid_u > 0) & (cyan_all > 0)).astype(np.uint8), 0, 1).astype(np.uint8)
+    # 1. 青色颜料掩膜与经纬网隔离
+    # cyan_all / cyan_cover 属于青色河道提取口径，与 features.graticule 无关，始终按同一口径计算；
+    # do_grat=false 时仅跳过经纬网检测、走廊擦除与精验网格回流（隔离范围严格限于经纬网）。
+    cyan_all = (graticule.cyan_teal_mask(bgr, rv_cfg) & (exclude == 0)).astype(np.uint8)
+    # 青古河道及其穿越处压在棕线上时，棕线像素判为被遮盖
+    cyan_cover = cv2.dilate(cyan_all, core.disk_kernel(2))
+    if do_grat:
+        grid_removal, grid_lines = graticule.build_grid_removal_mask(
+            bgr, inner, exclude, return_lines=True, cyan_cfg=rv_cfg,
+            band_px=grid_band_px, guard_span=grid_guard_span,
+        )
+        grid_rem_all = grid_removal.copy()
+    else:
+        grid_lines = []
+        grid_rem_all = np.zeros((h, w), np.uint8)
+    ver_rem_cyan = np.zeros((h, w), np.uint8)
+    if ver_grid_lines:
+        # 精验网格走廊同样只擦“非交叉点”像素，保留河道穿过经纬网处的笔画
+        ver_rem_cyan = graticule.grid_pixel_removal(
+            cyan_all, ver_grid_lines, thickness=ver_band_px, guard_span=grid_guard_span
+        )
+        grid_rem_all = np.clip(grid_rem_all | ver_rem_cyan, 0, 1).astype(np.uint8)
     grid_lines_all = list(grid_lines) + list(ver_grid_lines)
-    pb_friendly = np.clip(paper_mask | grid_rem_all | (cyan_all > 0).astype(np.uint8) | text_friendly, 0, 1).astype(np.uint8)
+    pb_friendly = np.clip(paper_mask | grid_rem_all | cyan_all | text_friendly, 0, 1).astype(np.uint8)
 
-    pb_bridged, n_pb_br, pb_skel = core.raster_bridge(
-        pb, text_mask, pb_friendly,
-        max_bridge_px=38 * scale, max_angle_deg=42, width_px=max(3, int(round(5 * scale))), text_weight_min=0.0,
+    if do_purple:
+        pc = purple_core_mask(bgr, exclude, purple_cfg)
+        pb = purple_band_mask(pc, scale)
+        pb_bridged, n_pb_br, pb_skel = core.raster_bridge(
+            pb, text_mask, pb_friendly,
+            max_bridge_px=38 * scale, max_angle_deg=42, width_px=max(3, int(round(5 * scale))), text_weight_min=0.0,
+        )
+        p_lines = core.skeleton_graph_lines(pb_bridged, spur_len=9 * scale, min_len=20 * scale, simplify_tol=1.0, skel=pb_skel)
+        p_lines = core.stitch_polylines(p_lines, max_gap_px=40 * scale, max_turn_deg=38)
+        p_lines = [ls for ls in p_lines if ls.length >= 32 * scale]
+    else:
+        pb_bridged = np.zeros((h, w), np.uint8)
+        n_pb_br = 0
+        p_lines = []
+    # 紫界色带邻域抑制：紧贴紫界的青/蓝色描边不应当成古河道；真正穿越紫界的河流仍由下方 raster_bridge 重连
+    purple_supp = np.zeros((h, w), np.uint8)
+    if do_purple:
+        sup_r = int(round(float((purple_cfg or {}).get("cyan_suppress_px_scale", 10.0)) * scale))
+        if sup_r > 0:
+            purple_supp = cv2.dilate(pb_bridged, core.disk_kernel(sup_r))
+
+    # 2. 青色历史河道：双阈值（hysteresis）补回淡墨边缘 + 窄走廊网格擦除 + 精验网格走廊擦除
+    # 低阈值扩展被禁止渗回经纬网走廊，否则会把刚擦掉的网格线重新长回来
+    grid_corridor_u = graticule.grid_corridor(grid_lines_all, (h, w), thickness=max(grid_band_px, ver_band_px))
+    cyan_low = (graticule.cyan_teal_low_mask(bgr, rv_cfg) & (grid_corridor_u == 0)).astype(np.uint8)
+    cyan_hyst = core.hysteresis_grow(
+        cyan_all, cyan_low, int(round(rv_cfg.get("hyst_grow_px", 2) * scale)),
+        max_thin_px=float(rv_cfg.get("hyst_max_thin_px", 6.0)) * scale,
     )
-    p_lines = core.skeleton_graph_lines(pb_bridged, spur_len=9 * scale, min_len=20 * scale, simplify_tol=1.0, skel=pb_skel)
-    p_lines = core.stitch_polylines(p_lines, max_gap_px=40 * scale, max_turn_deg=38)
-    p_lines = [ls for ls in p_lines if ls.length >= 32 * scale]
-
-    # 2. 青色历史河道：用窄走廊网格擦除 + 精验网格走廊擦除
-    river_mask = (cyan_all & (grid_rem_all == 0) & (pb_bridged == 0)).astype(np.uint8)
+    # 蓝色短横虚线沼泽：从高置信青色掩膜按短横颜色/形状 + 局部密度聚类识别，并从河道剥离
+    swamp_mask = np.zeros((h, w), np.uint8)
+    swamp_lines: list[LineString] = []
+    if do_swamp:
+        swamp_base = (cyan_all & (grid_rem_all == 0) & (pb_bridged == 0) & (purple_supp == 0) & (glyph_cyan == 0)).astype(np.uint8)
+        swamp_mask, swamp_lines = _detect_swamp_dashes(bgr, swamp_base, swamp_cfg, scale=scale)
+    river_mask = (cyan_hyst & (exclude == 0) & (grid_rem_all == 0) & (pb_bridged == 0) & (purple_supp == 0)).astype(np.uint8)
     river_mask[(glyph_cyan > 0)] = 0
+    if swamp_mask.any():
+        sw_dil = int(round(float(swamp_cfg.get("remove_dilate_px", 1))))
+        sw_excl = cv2.dilate(swamp_mask, core.disk_kernel(max(0, sw_dil))) if sw_dil > 0 else swamp_mask
+        river_mask[sw_excl > 0] = 0
     river_mask = remove_small_components(river_mask, int(10 * scale))
     rv_friendly = np.clip(paper_mask | grid_rem_all | (pb_bridged > 0).astype(np.uint8) | text_friendly, 0, 1).astype(np.uint8)
+    if rv_cfg.get("bridge_over_any", False):
+        # 河道断口允许跨过文字/经纬网/其他图层：桥下不再要求为纸面（profiles.yaml 默认 true）
+        rv_bridge_support = np.ones((h, w), np.uint8)
+    else:
+        # 历史行为：桥下必须是纸面/网格擦除区/紫带/文字
+        rv_bridge_support = rv_friendly
     rv_bridged, n_rv_br, rv_skel = core.raster_bridge(
-        river_mask, text_mask, rv_friendly,
-        max_bridge_px=28 * scale, max_angle_deg=42, width_px=2, text_weight_min=0.0,
+        river_mask, text_mask, rv_bridge_support,
+        max_bridge_px=float(rv_cfg.get("bridge_px_scale", 28.0)) * scale,
+        max_angle_deg=float(rv_cfg.get("bridge_angle_deg", 42.0)),
+        width_px=2, text_weight_min=0.0,
     )
     r_lines = core.skeleton_graph_lines(rv_bridged, spur_len=6 * scale, min_len=16 * scale, simplify_tol=0.85, skel=rv_skel)
-    r_lines = core.stitch_polylines(r_lines, max_gap_px=28 * scale, max_turn_deg=40)
-    r_lines = [ls for ls in r_lines if ls.length >= 24 * scale]
+    r_lines = core.stitch_polylines(
+        r_lines,
+        max_gap_px=float(rv_cfg.get("stitch_px_scale", 28.0)) * scale,
+        max_turn_deg=float(rv_cfg.get("stitch_angle_deg", 40.0)),
+    )
+    r_lines = [ls for ls in r_lines if ls.length >= float(rv_cfg.get("min_len_scale", 24.0)) * scale]
     # 剔除超直长经线/纬线残留（真实古河道 >350px 必蜿蜒，弦偏差 >9px；未验证经纬线常呈笔直长线）
     non_straight_r = []
     for ls in r_lines:
@@ -310,34 +607,64 @@ def extract_lines(
                 if float(np.max(dev)) <= 9.0:
                     continue
         non_straight_r.append(ls)
-    r_lines = _drop_grid_parallel_lines(non_straight_r, grid_lines_all, min_frac=0.60, tol_px=6.5)
+    # graticule=false 时没有网格线可供平行剔除
+    if do_grat:
+        r_lines = _drop_grid_parallel_lines(non_straight_r, grid_lines_all, min_frac=0.60, tol_px=6.5)
+    else:
+        r_lines = non_straight_r
 
     # 3. 棕色线：按原始连通域跨度占比（small_frac）区分「棕色细实线今河流」与「棕色点横线行政界线」
-    brown = brown_candidate_mask(bgr, exclude)
+    brown_core = brown_candidate_mask(bgr, exclude, br_cfg)
+    brown_grow = brown_low_mask(bgr, exclude, br_cfg)
+    # 浅棕/棕色湖体及其棕色轮廓不应当成今河流：从棕色候选与低阈值掩膜中排除湖体膨胀邻域
+    tan_lake = _tan_lake_mask(bgr, (exclude == 0).astype(np.uint8), text_mask=text_mask, cfg=lake_cfg)
+    if tan_lake.any():
+        tan_r = max(1, int(round(float((lake_cfg or {}).get("tan_brown_exclude_scale", 8.0)) * scale)))
+        tan_excl = cv2.dilate(tan_lake, core.disk_kernel(tan_r))
+        brown_core[tan_excl > 0] = 0
+        brown_grow[tan_excl > 0] = 0
+    brown = core.hysteresis_grow(
+        brown_core, brown_grow, int(round(br_cfg.get("hyst_grow_px", 2) * scale)),
+        max_thin_px=float(br_cfg.get("hyst_max_thin_px", 6.0)) * scale,
+    )
     brown[(glyph_brown > 0)] = 0
-    brown[(cv2.dilate(cyan_all, core.disk_kernel(2)) > 0)] = 0
+    brown[(cyan_cover > 0)] = 0
     brown[(cv2.dilate(pb_bridged, core.disk_kernel(2)) > 0)] = 0
     lab_b = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
     brown[(tm_u > 0) & ((lab_b[:, :, 2] - lab_b[:, :, 1]) < 20)] = 0
-    if ver_grid_u is not None:
-        brown[ver_grid_u > 0] = 0
+    if ver_grid_lines:
+        # 精验网格走廊：只擦非交叉点的棕线像素，保留河流/界线穿过经纬网处
+        ver_rem_brown = graticule.grid_pixel_removal(
+            (brown > 0).astype(np.uint8), ver_grid_lines, thickness=ver_band_px, guard_span=grid_guard_span
+        )
+        brown[ver_rem_brown > 0] = 0
     brown_raw = remove_small_components(brown.astype(np.uint8), 4)
+    # 实/点判定特征一律在高置信核心（未受双阈值扩边影响）上计算：
+    # 扩边会把点划间隙填平、把短划连成大连通域，从而把点横线误判成实线
+    brown_core_only = remove_small_components(((brown_core > 0) & (brown_raw > 0)).astype(np.uint8), 4)
 
-    cc_n, cc_lab, cc_st, _ = cv2.connectedComponentsWithStats(brown_raw, 8)
+    cc_n, cc_lab, cc_st, _ = cv2.connectedComponentsWithStats(brown_core_only, 8)
     span_of = np.zeros(cc_n, np.float32)
     for i in range(1, cc_n):
         span_of[i] = max(cc_st[i, 2], cc_st[i, 3])
-    dist, inds = ndimage.distance_transform_edt(brown_raw == 0, return_indices=True)
+    dist, inds = ndimage.distance_transform_edt(brown_core_only == 0, return_indices=True)
     near_lab = cc_lab[inds[0], inds[1]]
+    dist_core = dist
 
     r_close = max(4, int(round(5 * scale)))
     bc = cv2.morphologyEx(brown_raw * 255, cv2.MORPH_CLOSE, core.disk_kernel(r_close)) // 255
     b_traces = core.skeleton_graph_lines(bc.astype(np.uint8), spur_len=8 * scale, min_len=35, simplify_tol=1.2)
-    b_traces = core.stitch_polylines(b_traces, max_gap_px=14 * scale, max_turn_deg=36)
+    # 先跨断口拼接（不急着分类）：被截断的河流残段先接回长线，再判实线/点横线
+    b_traces = core.stitch_polylines(
+        b_traces,
+        max_gap_px=float(br_cfg.get("prestitch_px_scale", 24.0)) * scale,
+        max_turn_deg=float(br_cfg.get("prestitch_turn_deg", 36.0)),
+    )
     b_traces = [ls for ls in b_traces if ls.length >= 45 * scale]
 
     sol_raw, das_raw = [], []
     span_thresh = bs_cfg.get("span_thresh_scale", 24.0) * scale
+    dash_min_runs = int(br_cfg.get("dash_min_runs", 5))
     for ls in b_traces:
         ds = np.arange(0, ls.length, 2.0)
         pts = np.array([ls.interpolate(d).coords[0] for d in ds])
@@ -347,32 +674,57 @@ def extract_lines(
         spans = span_of[near_lab[yi, xi]]
         small_frac = float(((spans <= span_thresh) & near_ok).sum() / max(1, near_ok.sum()))
         far_frac = float((~near_ok).mean())
-        if small_frac >= bs_cfg.get("small_frac_min", 0.58) and far_frac <= bs_cfg.get("far_frac_max", 0.36):
+        # 点横线节律：严格贴着墨迹采样（tol≈1px）统计“短划”段数；
+        # 被颜色阈值切碎但断口很少（只剩几段）的实线河道不算点横线
+        on_strict = dist_core[yi, xi] <= 1.2
+        n_runs = int(np.sum((~on_strict[:-1]) & on_strict[1:])) + int(on_strict[0]) if len(on_strict) > 1 else int(on_strict.sum())
+        is_dash = (
+            small_frac >= bs_cfg.get("small_frac_min", 0.58)
+            and far_frac <= bs_cfg.get("far_frac_max", 0.36)
+            and n_runs >= dash_min_runs
+        )
+        if is_dash:
             das_raw.append(ls)
         else:
             sol_raw.append(ls)
 
     das = core.stitch_polylines(das_raw, max_gap_px=24 * scale, max_turn_deg=36)
     das = [ls for ls in das if ls.length >= 65 * scale]
-    das = _drop_grid_parallel_lines(das, grid_lines_all, min_frac=0.6, tol_px=6.0)
+    if do_grat:
+        das = _drop_grid_parallel_lines(das, grid_lines_all, min_frac=0.6, tol_px=6.0)
 
-    sol = core.stitch_polylines(sol_raw, max_gap_px=16 * scale, max_turn_deg=38)
-    sol = [ls for ls in sol if ls.length >= 38 * scale]
+    sol = core.stitch_polylines(
+        sol_raw,
+        max_gap_px=float(br_cfg.get("stitch_px_scale", 16.0)) * scale,
+        max_turn_deg=float(br_cfg.get("stitch_turn_deg", 38.0)),
+    )
+    sol = [ls for ls in sol if ls.length >= float(br_cfg.get("min_len_scale", 38.0)) * scale]
 
-    # 海水多边形与今海岸线（主图计算一次；附图内海岸线由局部水陆边界提供）
-    valid_for_sea = np.ones((h // 2, w // 2), np.uint8)
-    ix0, iy0, ix1, iy1 = [int(v // 2) for v in inner]
-    vm = np.zeros((h // 2, w // 2), np.uint8)
-    vm[iy0 + 1 : iy1 - 1, ix0 + 1 : ix1 - 1] = 1
-    if region_mask is None:
-        vm[box_mask[::2, ::2][: vm.shape[0], : vm.shape[1]] > 0] = 0
-    else:
-        vm[region_mask[::2, ::2][: vm.shape[0], : vm.shape[1]] == 0] = 0
-    sea_list = _sea_polygons(bgr, inner, vm, sea_cfg)
-    sea_u = unary_union(sea_list) if sea_list else Polygon()
+    # 海水多边形与今海岸线只在需要海岸线图层时计算；features.coastline=false（及古海岸线图层）时
+    # 完全跳过海水判定，也不让这一误检波及 river-brown 过滤（DESIGN.md §8.2）
+    sea_list: list[Polygon] = []
+    sea_u = Polygon()
+    coast_tuple = None
+    coast_buf = None
+    do_coast_calc = do_coast or do_ancient_coast
+    if do_coast_calc:
+        # 海水多边形与今海岸线（主图计算一次；附图内海岸线由局部水陆边界提供）
+        ix0, iy0, ix1, iy1 = [int(v // 2) for v in inner]
+        vm = np.zeros((h // 2, w // 2), np.uint8)
+        vm[iy0 + 1 : iy1 - 1, ix0 + 1 : ix1 - 1] = 1
+        if region_mask is None:
+            vm[box_mask[::2, ::2][: vm.shape[0], : vm.shape[1]] > 0] = 0
+        else:
+            vm[region_mask[::2, ::2][: vm.shape[0], : vm.shape[1]] == 0] = 0
+        sea_list = _sea_polygons(bgr, inner, vm, sea_cfg)
+        sea_u = unary_union(sea_list) if sea_list else Polygon()
+        if sea_list:
+            coast_tuple = shapely.MultiLineString([p.exterior for p in sea_list])
+        if do_coast and coast_tuple is not None:
+            # 今海岸线来自海水多边形外轮廓：关闭 coastline 时不再用海面误检过滤棕线
+            coast_buf = coast_tuple.buffer(4.0)
 
-    # 棕实线中剔除与今海水边缘海岸线或青古河重叠的部分
-    coast_modern_u = unary_union([p.exterior for p in sea_list]) if sea_list else None
+    # 棕实线中剔除与今海水边缘海岸线或青古河重叠的部分（coastline=false 时不做海岸线过滤）
     sol_filtered = []
     for ls in sol:
         # 与青古河道重叠比例高的去掉
@@ -387,29 +739,31 @@ def extract_lines(
                 break
         if near_rv:
             continue
-        if coast_modern_u is not None and ls.intersection(coast_modern_u.buffer(4.0)).length / max(1, ls.length) > 0.55:
+        if do_coast and coast_buf is not None and ls.intersection(coast_buf).length / max(1, ls.length) > 0.55:
             continue
         sol_filtered.append(ls)
-    sol_filtered = _drop_grid_parallel_lines(sol_filtered, grid_lines_all, min_frac=0.62, tol_px=6.0)
+    if do_grat:
+        sol_filtered = _drop_grid_parallel_lines(sol_filtered, grid_lines_all, min_frac=0.62, tol_px=6.0)
 
     # 海岸线：今海岸线=海水多边形外轮廓；古海岸线=环带内与今海岸平行、离海稳定的高置信弧段（保守提取）
     cm_lines: list[LineString] = []
     ca_lines: list[LineString] = []
     if sea_list:
-        for p in sea_list:
-            bnd = p.exterior.simplify(2.0, preserve_topology=True)
-            cm_lines.append(LineString(bnd.coords))
-        # 古海岸线候选：青色骨架在未桥接前 + r_lines 在沿海环带内的片段中筛选高置信平行弧
-        ring_im = np.zeros((h, w), np.uint8)
-        for p in sea_list:
-            rg = p.buffer(280).difference(p.buffer(4))
-            geoms = list(rg.geoms) if rg.geom_type == "MultiPolygon" else [rg]
-            for g in geoms:
-                if g.geom_type == "Polygon":
-                    cv2.fillPoly(ring_im, [np.array(g.exterior.coords, np.int32)], 1)
+        if do_coast:
+            for p in sea_list:
+                bnd = p.exterior.simplify(2.0, preserve_topology=True)
+                cm_lines.append(LineString(bnd.coords))
         # 古海岸线仅主图提取（附图多为现代政区/南海附图，不硬套古海岸线规则）
-        if region_tag == "main":
-            cand_src = lmod_candidates_from_lines(r_lines, ring_im, coast_modern_u, grid_lines_all, bgr, scale)
+        if region_tag == "main" and do_ancient_coast:
+            # 古海岸线候选：青色骨架在未桥接前 + r_lines 在沿海环带内的片段中筛选高置信平行弧
+            ring_im = np.zeros((h, w), np.uint8)
+            for p in sea_list:
+                rg = p.buffer(280).difference(p.buffer(4))
+                geoms = list(rg.geoms) if rg.geom_type == "MultiPolygon" else [rg]
+                for g in geoms:
+                    if g.geom_type == "Polygon":
+                        cv2.fillPoly(ring_im, [np.array(g.exterior.coords, np.int32)], 1)
+            cand_src = lmod_candidates_from_lines(r_lines, ring_im, coast_tuple, grid_lines_all, bgr, scale)
             ca_lines = core.stitch_polylines(cand_src, max_gap_px=30 * scale, max_turn_deg=36)
             ca_lines = [ls for ls in ca_lines if ls.length >= 150 * scale]
 
@@ -418,6 +772,8 @@ def extract_lines(
         t_lines.append(("boundary-major", ls, 3.2, rtag))
     for ls in r_lines:
         t_lines.append(("river", ls, 1.8, rtag))
+    for ls in swamp_lines:
+        t_lines.append(("swamp", ls, 1.4, rtag))
     for ls in sol_filtered:
         t_lines.append(("river-brown", ls, 1.4, rtag))
     for ls in das:
@@ -444,6 +800,8 @@ def extract_lines(
 def lmod_candidates_from_lines(r_lines, ring_im: np.ndarray, coast_modern_u, grid_lines_all, bgr, scale) -> list[LineString]:
     """在沿海环带内筛选与今海岸线平行、离海距离稳定且贴合真实青色笔画的弧线作为古海岸候选。"""
     out = []
+    if coast_modern_u is None or coast_modern_u.is_empty:
+        return out
     # 逐段均匀采样，要求落在沿海环带内且与今海岸线平行、离海距离稳定
     h, w = ring_im.shape
     for ls in r_lines:
@@ -492,11 +850,13 @@ def extract_polygons(
     region_mask: np.ndarray | None = None,
     region_tag: str = "main",
     cfg: dict | None = None,
+    text_mask: np.ndarray | None = None,
 ) -> list[dict]:
     c = cfg or {}
     sea_cfg = c.get("sea")
     lake_cfg = c.get("lake")
     h, w = bgr.shape[:2]
+    scale = max(0.65, min(2.2, max(h, w) / 2600.0))
     ds = 4
     small = cv2.resize(bgr, (w // ds, h // ds), interpolation=cv2.INTER_AREA)
     smooth = cv2.medianBlur(small, 15)
@@ -538,11 +898,25 @@ def extract_polygons(
         valid_full_lake[bm_full > 0] = 0
     vm_lake = cv2.resize(valid_full_lake, (w // 2, h // 2), interpolation=cv2.INTER_NEAREST)
     sea_p_lake = _sea_polygons(bgr, inner, vm_lake, sea_cfg) if region_tag != "legend" else []
-    lake_m = _lake_mask(
+    # 湖泊最小面积：主图取 lake.min_area，附图取 lake.min_area_inset（分辨率低故更小）
+    lake_min_area = (
+        (lake_cfg or {}).get("min_area_inset", 120.0)
+        if region_tag == "inset"
+        else (lake_cfg or {}).get("min_area", 280.0)
+    )
+    blue_lake_m = _lake_mask(
         bgr, inner, valid_full_lake, water_m, sea_polys=sea_p_lake,
-        min_area=(120.0 if region_tag == "inset" else (lake_cfg or {}).get("min_area", 280.0)),
         cfg=lake_cfg,
     ) if region_tag != "legend" else np.zeros((h, w), np.uint8)
+    # 浅棕/棕色湖面并入 lake（并据此从陆地扣除），并排除内图框带以免纸边暖色成伪湖
+    tan_lake_m = np.zeros((h, w), np.uint8)
+    if region_tag != "legend":
+        tan_valid = valid_full_lake.copy()
+        if region_tag == "main":
+            neat_mask = fg.neatline_exclusion_mask(bgr, inner, c.get("river_cyan"), c.get("neatline_erase"), scale=scale)
+            tan_valid[neat_mask > 0] = 0
+        tan_lake_m = _tan_lake_mask(bgr, tan_valid, text_mask=text_mask, cfg=lake_cfg)
+    lake_m = np.clip(blue_lake_m.astype(np.uint8) | tan_lake_m, 0, 1).astype(np.uint8)
 
     # 陆地：扣除海水与湖泊水面（让水体在陆地空洞中干净呈现）
     land_small = (valid > 0).astype(np.uint8) * 255
@@ -594,18 +968,33 @@ def extract_polygons(
                 out.append({"kind": kind, "color": "#c9eef8", "poly": p, "region": region_tag})
             else:
                 out.append({"kind": kind, "color": representative_color(bgr, p), "poly": p, "region": region_tag})
-    for p in connected_polygons_scaled(lake_m.astype(np.uint8) * 255, tol=1.4, min_area=(100.0 if region_tag == "inset" else 250.0)):
+    # 湖泊最小面积唯一口径：主图 lake.min_area / 附图 lake.min_area_inset，都按简化后多边形面积判定。
+    # 不叠加任何硬编码上限，保证把阈值调大（如 500）或调小都真实生效。
+    lake_poly_min = float(lake_min_area)
+    lake_cands = connected_polygons_scaled(blue_lake_m.astype(np.uint8) * 255, tol=1.4, min_area=lake_poly_min)
+    if tan_lake_m.any():
+        lake_cands += connected_polygons_scaled(
+            tan_lake_m.astype(np.uint8) * 255, tol=1.4, min_area=lake_poly_min, flatten_collections=True,
+        )
+    for p in lake_cands:
         ps = p.buffer(2.2, join_style=1).buffer(-2.2, join_style=1).simplify(1.8, preserve_topology=True)
         if not ps.is_valid:
             ps = make_valid(ps)
-        geoms = [ps] if ps.geom_type == "Polygon" else (list(ps.geoms) if ps.geom_type == "MultiPolygon" else [])
+        geoms: list = []
+        stack = [ps]
+        while stack:
+            g0 = stack.pop()
+            if g0.geom_type == "Polygon":
+                geoms.append(g0)
+            elif g0.geom_type in ("MultiPolygon", "GeometryCollection"):
+                stack.extend(g0.geoms)
         for g0 in geoms:
-            if g0.geom_type == "Polygon" and g0.area >= (100.0 if region_tag == "inset" else 250.0):
+            if g0.area >= lake_poly_min:
                 out.append({"kind": "lake", "color": "#b5e3f5", "poly": g0, "region": region_tag})
     return out
 
 
-def connected_polygons_scaled(mask: np.ndarray, tol: float, min_area: float) -> list[Polygon]:
+def connected_polygons_scaled(mask: np.ndarray, tol: float, min_area: float, flatten_collections: bool = False) -> list[Polygon]:
     m = (mask > 0).astype(np.uint8)
     contours, hier = cv2.findContours(m, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
     out = []
@@ -636,6 +1025,16 @@ def connected_polygons_scaled(mask: np.ndarray, tol: float, min_area: float) -> 
             for g in p.geoms:
                 if g.area >= min_area:
                     out.append(g)
+        elif flatten_collections and p.geom_type == "GeometryCollection":
+            # make_valid 对自相交轮廓可能返回 GeometryCollection，浅棕湖（如咸海）需递归取出多边形
+            stack = list(p.geoms)
+            while stack:
+                g = stack.pop()
+                if g.geom_type == "Polygon":
+                    if g.area >= min_area:
+                        out.append(g)
+                elif g.geom_type in ("MultiPolygon", "GeometryCollection"):
+                    stack.extend(g.geoms)
     return out
 
 

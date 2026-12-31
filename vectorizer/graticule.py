@@ -11,14 +11,148 @@ import cv2
 import numpy as np
 
 
-def cyan_teal_mask(bgr: np.ndarray) -> np.ndarray:
-    """青色河道/水系掩膜：排除浅蓝色海域底色（海水 S 约 45~57、L 约 226~240，河道笔画 S 更高或更暗）。"""
+def cyan_teal_mask(bgr: np.ndarray, cfg: dict | None = None) -> np.ndarray:
+    """青色河道/水系掩膜（高置信核心）：排除浅蓝色海域底色（海水 S 约 45~57、L 约 226~240）。
+
+    阈值由 profiles.yaml 的 river_cyan 分支提供；函数 c.get(...) 中的数值仅为调用方未传 cfg 时的兜底默认值，非现行配置基线。
+    """
+    c = cfg or {}
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
     h_, s = hsv[:, :, 0], hsv[:, :, 1]
     L = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[:, :, 0].astype(np.float32)
     b, g, r = [bgr[:, :, i].astype(np.float32) for i in range(3)]
-    m = (h_ >= 58) & (h_ <= 104) & (g - r > 18) & (b - r > 14) & ((s > 62) | (L < 212))
+    m = (
+        (h_ >= c.get("h_lo", 58))
+        & (h_ <= c.get("h_hi", 104))
+        & (g - r > c.get("g_minus_r_gt", 18))
+        & (b - r > c.get("b_minus_r_gt", 14))
+        & ((s > c.get("s_gt", 62)) | (L < c.get("L_lt", 212)))
+    )
     return m.astype(np.uint8)
+
+
+def cyan_teal_low_mask(bgr: np.ndarray, cfg: dict | None = None) -> np.ndarray:
+    """青色水系低阈值掩膜（hysteresis 扩展用）：只允许从高置信核心向外生长，
+    用于回收淡墨、抗锯齿边缘被主阈值切断的笔画像素。"""
+    c = cfg or {}
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.float32)
+    h_, s = hsv[:, :, 0], hsv[:, :, 1]
+    L = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[:, :, 0].astype(np.float32)
+    b, g, r = [bgr[:, :, i].astype(np.float32) for i in range(3)]
+    m = (
+        (h_ >= c.get("low_h_lo", 50))
+        & (h_ <= c.get("low_h_hi", 112))
+        & (g - r > c.get("low_g_minus_r_gt", 9))
+        & (b - r > c.get("low_b_minus_r_gt", 6))
+        & ((s > c.get("low_s_gt", 30)) | (L < c.get("low_L_lt", 234)))
+    )
+    return m.astype(np.uint8)
+
+
+def _shift_mask(m: np.ndarray, dx: int, dy: int) -> np.ndarray:
+    """将二值掩膜整体平移 (dx, dy)，移出边界补 0。"""
+    out = np.zeros_like(m)
+    h, w = m.shape
+    xs0, xs1 = max(0, -dx), min(w, w - dx)
+    ys0, ys1 = max(0, -dy), min(h, h - dy)
+    if xs1 > xs0 and ys1 > ys0:
+        out[ys0 + dy : ys1 + dy, xs0 + dx : xs1 + dx] = m[ys0:ys1, xs0:xs1]
+    return out
+
+
+def _crossing_guard_dir(cyan: np.ndarray, nx: float, ny: float, d0: int, d1: int) -> np.ndarray:
+    """沿单位法向 (nx, ny) 附近一簇方向，两侧都在 d0..d1 距离内存在墨迹的像素（交叉点）。
+
+    这类像素属于穿过经纬网的河道而非网格线本身，擦除时应保留。以主法向为中心取
+    0°/±22.5°/±45° 的方向扇面，既支持近 45° 斜线/弯曲网格线的局部法向，
+    也能保护与网格法向成一定夹角的斜穿河道。
+    """
+    guard = np.zeros_like(cyan)
+    base = math.atan2(ny, nx)
+    for deg in (0.0, 22.5, -22.5, 45.0, -45.0):
+        a = base + math.radians(deg)
+        ux, uy = math.cos(a), math.sin(a)
+        offsets = {(int(round(d * ux)), int(round(d * uy))) for d in range(int(d0), int(d1) + 1)}
+        plus = np.zeros_like(cyan)
+        minus = np.zeros_like(cyan)
+        for dx, dy in offsets:
+            if dx == 0 and dy == 0:
+                continue
+            plus |= _shift_mask(cyan, dx, dy)
+            minus |= _shift_mask(cyan, -dx, -dy)
+        guard |= ((plus > 0) & (minus > 0)).astype(np.uint8)
+    return guard
+
+
+def _crossing_guard(cyan: np.ndarray, grp: int, d0: int, d1: int) -> np.ndarray:
+    """轴向兼容接口：grp=0 表示水平网格线（法向竖直），grp=1 为竖直网格线（法向水平）。"""
+    if grp == 0:
+        return _crossing_guard_dir(cyan, 0.0, 1.0, d0, d1)
+    return _crossing_guard_dir(cyan, 1.0, 0.0, d0, d1)
+
+
+def _polyline_normal(arr: np.ndarray) -> tuple[float, float]:
+    """按长度加权的段切向平均求折线主切向，再取单位法向（符号归一到 nx>=0）。
+    弯曲导致平均切向抵消时退化为首尾弦线方向。"""
+    segs = np.diff(arr, axis=0)
+    lens = np.hypot(segs[:, 0], segs[:, 1])
+    ok = lens > 1e-6
+    if np.any(ok):
+        u = segs[ok] / lens[ok, None]
+        tx, ty = np.average(u, axis=0, weights=lens[ok])
+        L = float(math.hypot(tx, ty))
+    else:
+        L = 0.0
+    if L < 1e-6:
+        d = arr[-1] - arr[0]
+        L = float(math.hypot(d[0], d[1]))
+        if L < 1e-6:
+            return 0.0, 1.0
+        tx, ty = d[0] / L, d[1] / L
+    else:
+        tx, ty = tx / L, ty / L
+    nx, ny = -ty, tx
+    if nx < -1e-9 or (abs(nx) <= 1e-9 and ny < 0):
+        nx, ny = -nx, -ny
+    return float(nx), float(ny)
+
+
+def grid_corridor(polylines: list, shape: tuple[int, int], thickness: int = 7) -> np.ndarray:
+    """经纬网走廊（不考虑有无墨迹）：用于禁止双阈值扩展重新渗回被擦除的网格线。"""
+    band = np.zeros(shape, np.uint8)
+    for poly in polylines:
+        coords = poly.coords if hasattr(poly, "coords") else poly
+        arr = np.asarray(coords, dtype=float)
+        if arr.ndim != 2 or arr.shape[0] < 2:
+            continue
+        cv2.polylines(band, [np.round(arr).astype(np.int32).reshape(-1, 1, 2)], False, 1, thickness=thickness)
+    return band
+
+
+def grid_pixel_removal(
+    cyan: np.ndarray,
+    polylines: list,
+    thickness: int = 7,
+    guard_span: int = 3,
+) -> np.ndarray:
+    """经纬网擦除掩膜：只取线段走廊内的青色像素，且要求它在法向两侧都不延续（真网格线）。
+
+    与旧版“走廊内青色像素一律擦除”相比，交叉点（河道穿过经纬网）被保护，
+    避免把河流在交点处切断；polylines 元素可为坐标序列或带 .coords 的几何对象。
+    """
+    rem = np.zeros_like(cyan)
+    d0 = max(1, thickness // 2 + 1)
+    for poly in polylines:
+        coords = poly.coords if hasattr(poly, "coords") else poly
+        arr = np.asarray(coords, dtype=float)
+        if arr.ndim != 2 or arr.shape[0] < 2:
+            continue
+        nx, ny = _polyline_normal(arr)
+        band = np.zeros_like(cyan)
+        cv2.polylines(band, [np.round(arr).astype(np.int32).reshape(-1, 1, 2)], False, 1, thickness=thickness)
+        guard = _crossing_guard_dir(cyan, nx, ny, d0, d0 + guard_span)
+        rem |= ((band > 0) & (cyan > 0) & (guard == 0)).astype(np.uint8)
+    return rem
 
 
 def _measure_line(cyan: np.ndarray, x1: float, y1: float, x2: float, y2: float, half_w: int = 1) -> tuple[float, int]:
@@ -250,9 +384,20 @@ def detect_graticule_lines(
     bgr: np.ndarray,
     inner: tuple[int, int, int, int],
     exclude_mask: np.ndarray | None = None,
+    cyan_cfg: dict | None = None,
+) -> list[list[tuple[float, float]]]:
+    """公开入口：按默认阈值检测经纬网（保留旧调用签名）。"""
+    return _detect_graticule_lines(bgr, inner, exclude_mask=exclude_mask, cyan_cfg=cyan_cfg)
+
+
+def _detect_graticule_lines(
+    bgr: np.ndarray,
+    inner: tuple[int, int, int, int],
+    exclude_mask: np.ndarray | None = None,
+    cyan_cfg: dict | None = None,
 ) -> list[list[tuple[float, float]]]:
     """检测经纬网曲线：Hough 种子 + 游程脊线追踪 + 长跨度与覆盖率校验。"""
-    cyan = cyan_teal_mask(bgr)
+    cyan = cyan_teal_mask(bgr, cyan_cfg)
     if exclude_mask is not None:
         cyan[exclude_mask > 0] = 0
     h, w = cyan.shape
@@ -341,14 +486,13 @@ def build_grid_removal_mask(
     inner: tuple[int, int, int, int],
     exclude_mask: np.ndarray | None = None,
     return_lines: bool = False,
+    cyan_cfg: dict | None = None,
+    band_px: int = 7,
+    guard_span: int = 3,
 ):
-    cyan = cyan_teal_mask(bgr)
-    lines = detect_graticule_lines(bgr, inner, exclude_mask=exclude_mask)
-    band = np.zeros_like(cyan)
-    for poly in lines:
-        pts = np.round(np.array(poly)).astype(np.int32).reshape(-1, 1, 2)
-        cv2.polylines(band, [pts], False, 1, thickness=7)
-    mask = ((band > 0) & (cyan > 0)).astype(np.uint8)
+    cyan = cyan_teal_mask(bgr, cyan_cfg)
+    lines = _detect_graticule_lines(bgr, inner, exclude_mask=exclude_mask, cyan_cfg=cyan_cfg)
+    mask = grid_pixel_removal(cyan, lines, thickness=band_px, guard_span=guard_span)
     out = np.zeros_like(mask)
     x0, y0, x1, y1 = inner
     out[y0:y1, x0:x1] = mask[y0:y1, x0:x1]

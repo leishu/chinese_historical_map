@@ -26,6 +26,9 @@ from render_preview import export_svg, render_vector_canvas, label_group, declut
 def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     rel_path, title = profiles.get_target(slug)
     cfg = profiles.get_profile(slug)
+    # 经纬网检测 / 经线射线 / 纬线覆盖率搜索与阶段 2 必须用同一份 river_cyan 阈值
+    cyan_cfg = cfg.get("river_cyan")
+    do_grat = profiles.feature_enabled(cfg, "graticule")
     bgr = cv2.imread(str(ROOT / "original" / rel_path))
     h, w = bgr.shape[:2]
     out_dir = HERE / "out" / slug
@@ -42,12 +45,18 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
 
     # 经纬网检测用仅排除附图框的掩膜（图框内侧小留边），让网格曲线尽量覆盖到图幅边缘
     box_mask = fg.boxes_to_mask(boxes, (h, w), pad=4)
-    gl_lines = graticule.detect_graticule_lines(bgr, inner, exclude_mask=box_mask)
+    if do_grat:
+        gl_lines = graticule.detect_graticule_lines(bgr, inner, exclude_mask=box_mask, cyan_cfg=cyan_cfg)
+    else:
+        # features.graticule=false：不检测经纬网曲线，也不回流精验网格（与阶段 2 口径一致）；
+        # 配准降级为经/纬线纯边框读数构造，保证 GeoJSON / SVG 仍可导出（见 georef.allow_border_only）
+        gl_lines = []
 
     # 优先复用缓存的边框 OCR 结果（边框读数与配准算法解耦，便于快速迭代配准）
+    # force=True 时忽略缓存、重新 OCR 边框读数（改了边框读数算法或换了原图后必须 force）
     dbg_path = out_dir / "georef_debug.json"
     border_cache = None
-    if dbg_path.exists():
+    if not force and dbg_path.exists():
         try:
             dbg_old = json.loads(dbg_path.read_text(encoding="utf-8"))
             if isinstance(dbg_old.get("border"), dict) and all(k in dbg_old["border"] for k in ("top", "bottom", "left", "right")):
@@ -55,10 +64,15 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         except Exception:
             border_cache = None
 
+    if force and dbg_path.exists():
+        print(f"[{slug}] --force：忽略 georef_debug.json 边框读数缓存，重新 OCR 边框", flush=True)
     geo = gr.build_georeferencing(
         bgr, inner, gl_lines, engine,
         border_cache=border_cache, box_mask=box_mask,
         gate=cfg.get("georef_gate"),
+        tiers=cfg.get("georef_quality_tiers"),
+        cyan_cfg=cyan_cfg,
+        allow_border_only=not do_grat,
     )
     if border_cache is None and geo["stats"].get("borderNumbers"):
         border_cache = {k: [tuple(x) for x in v] for k, v in geo["stats"]["borderNumbers"].items()}
@@ -68,13 +82,14 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     bres = st.get("borderPosResidualPx", {})
     print(
         f"[{slug}] georef: ok={geo['ok']} quality={st.get('quality')}({st.get('qualityLabel')}) "
-        f"验证经线={st.get('verifiedMeridians')}条{st.get('lonValues')} "
+        f"验证经线={st.get('verifiedMeridians')}条{st.get('lonValues') if st.get('verifiedMeridians') else ''} "
+        f"降级边框经线={st.get('borderOnlyMeridians', 0)}条 "
         f"验证纬线={st.get('verifiedParallels')}条{st.get('latValues')} 步长 lon={st.get('lonStep')} lat={st.get('latStep')} "
         f"边框位置残差px med={bres.get('medianAbs')} max={bres.get('maxAbs')}",
         flush=True,
     )
-    if geo.get("failReason"):
-        print(f"[{slug}] failReason: {geo['failReason']}", flush=True)
+    if st.get("failReason"):
+        print(f"[{slug}] failReason: {st['failReason']}", flush=True)
 
     # SVG 与像素核对图无论配准成功与否都导出（像素 SVG 含主图 + 附图内部矢量 + 图例文字/符号）
     clean_labels = [f for f in labels]
@@ -92,19 +107,80 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     comp = np.hstack([orig_06, vec_bgr])
     cv2.imwrite(str(out_dir / "full_vector.jpg"), comp, [cv2.IMWRITE_JPEG_QUALITY, 90])
 
+    # 配准校验图：淡黄=检出的未赋值曲线；正常模式绿=已验证经线（标经度）、橙=已验证纬线（标纬度）；
+    # 降级模式（graticule=false）构造经纬线不计入已验证，改用灰色细线并在图上标注降级说明。
+    # 成功/失败都导出，避免失败时残留上一轮的旧核查图
+    border_only = bool(st.get("graticuleDisabled") or "border_only" in str(st.get("method", "")))
+    chk = bgr.copy()
+    for poly in gl_lines:
+        pts = np.round(np.array(poly)).astype(np.int32).reshape(-1, 1, 2)
+        cv2.polylines(chk, [pts], False, (0, 220, 255), 1)
+    lon_color = (150, 150, 150) if border_only else (20, 175, 20)
+    lat_color = (150, 150, 150) if border_only else (0, 140, 235)
+    lon_tc = (95, 95, 95) if border_only else (15, 120, 15)
+    lat_tc = (95, 95, 95) if border_only else (0, 100, 200)
+    line_th = 1 if border_only else 2
+    for lon_val, ls in geo.get("graticule_lon_lines", []):
+        pts = np.round(np.array(ls.coords)).astype(np.int32).reshape(-1, 1, 2)
+        cv2.polylines(chk, [pts], False, lon_color, line_th)
+        # 在上部放标签
+        lx, ly = ls.coords[min(5, len(ls.coords) - 1)]
+        cv2.rectangle(chk, (int(lx) - 28, int(ly) - 16), (int(lx) + 32, int(ly) + 8), (255, 255, 255), -1)
+        cv2.putText(chk, f"{lon_val:.0f}E", (int(lx) - 25, int(ly) + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.65, lon_tc, 2)
+    for lat_val, ls in geo.get("graticule_lat_lines", []):
+        pts = np.round(np.array(ls.coords)).astype(np.int32).reshape(-1, 1, 2)
+        cv2.polylines(chk, [pts], False, lat_color, line_th)
+        lx, ly = ls.coords[min(5, len(ls.coords) - 1)]
+        cv2.rectangle(chk, (int(lx) - 10, int(ly) - 24), (int(lx) + 52, int(ly) - 2), (255, 255, 255), -1)
+        cv2.putText(chk, f"{lat_val:.0f}N", (int(lx) - 6, int(ly) - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.65, lat_tc, 2)
+    if border_only:
+        cv2.putText(
+            chk, "BORDER-ONLY FALLBACK: constructed graticule lines (unverified)",
+            (max(10, int(w * 0.02)), max(28, int(h * 0.03))),
+            cv2.FONT_HERSHEY_SIMPLEX, 0.9, (40, 40, 220), 2,
+        )
+    cv2.imwrite(str(out_dir / "georef_check.jpg"), cv2.resize(chk, (int(w * 0.55), int(h * 0.55))), [cv2.IMWRITE_JPEG_QUALITY, 90])
+
     if not geo["ok"]:
+        # 配准失败：删除上一轮成功导出的地理矢量，避免下游（阶段 2 的精验网格、web 前端、
+        # 验收页）继续使用过期产物；仅保留像素空间 SVG/图片与本次失败原因。
+        stale = [
+            "labels.geojson", "lines.geojson", "polygons.geojson", "graticule.geojson",
+            "graticule_verified_px.json",
+        ]
+        removed = []
+        for fn in stale:
+            p = out_dir / fn
+            if p.exists():
+                p.unlink()
+                removed.append(fn)
+        if removed:
+            print(f"[{slug}] 配准失败：已删除旧地理产物 {removed}", flush=True)
         (out_dir / "meta.json").write_text(json.dumps({
-            "slug": slug, "title": title, "georefOk": False,
+            "slug": slug, "title": title,
+            "sourceImage": rel_path,
+            "pixelSize": [w, h],
+            "innerPx": list(inner),
+            "boxes": boxes,
+            "georefOk": False,
+            "artifactsValid": False,
             "georefQuality": st.get("quality", "fail"),
             "georefQualityLabel": st.get("qualityLabel", "未通过"),
+            "profile": {"features": cfg["features"], "note": cfg.get("note", "")},
+            "boundsWgs84": None,
+            "cornersWgs84": None,
+            "degPerPx": None,
             "georef": st,
+            "counts": {},
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         return geo
 
-    # 导出配准精验通过的经纬网像素折线，供下一轮 lines --force 精准擦除经纬网残留
+    # 导出配准精验通过的经纬网像素折线，供下一轮 lines --force 精准擦除经纬网残留；
+    # graticule=false 时写空列表，清掉可能残留的旧精验网格，避免污染后续轮次
     ver_px = []
-    for _val, ls in list(geo.get("graticule_lon_lines", [])) + list(geo.get("graticule_lat_lines", [])):
-        ver_px.append([[float(x), float(y)] for x, y in ls.coords])
+    if do_grat:
+        for _val, ls in list(geo.get("graticule_lon_lines", [])) + list(geo.get("graticule_lat_lines", [])):
+            ver_px.append([[float(x), float(y)] for x, y in ls.coords])
     (out_dir / "graticule_verified_px.json").write_text(json.dumps(ver_px), encoding="utf-8")
 
     fn = gr.pixel_transform_fn(geo)
@@ -173,7 +249,9 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     (out_dir / "labels.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": label_features}, ensure_ascii=False), encoding="utf-8")
     (out_dir / "lines.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": line_features}, ensure_ascii=False), encoding="utf-8")
     (out_dir / "polygons.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": poly_features}, ensure_ascii=False), encoding="utf-8")
-    (out_dir / "graticule.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": gr.graticule_to_geojson_features(geo, fn)}, ensure_ascii=False), encoding="utf-8")
+    # features.graticule=false 时经纬网图层为空（不导出曲线），与 DESIGN.md §8.2 口径一致
+    grat_feats = gr.graticule_to_geojson_features(geo, fn) if do_grat else []
+    (out_dir / "graticule.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": grat_feats}, ensure_ascii=False), encoding="utf-8")
 
     # 计算整图四角经纬度包围盒
     corners_lonlat = []
@@ -190,6 +268,7 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         "innerPx": list(inner),
         "boxes": boxes,
         "georefOk": True,
+        "artifactsValid": True,
         "georefQuality": st["quality"],
         "georefQualityLabel": st["qualityLabel"],
         "profile": {"features": cfg["features"], "note": cfg.get("note", "")},
@@ -211,33 +290,15 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         },
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    # 配准校验图：淡黄=检出的未赋值曲线，绿=已验证经线（标经度），橙=已验证纬线（标纬度）
-    chk = bgr.copy()
-    for poly in gl_lines:
-        pts = np.round(np.array(poly)).astype(np.int32).reshape(-1, 1, 2)
-        cv2.polylines(chk, [pts], False, (0, 220, 255), 1)
-    for lon_val, ls in geo["graticule_lon_lines"]:
-        pts = np.round(np.array(ls.coords)).astype(np.int32).reshape(-1, 1, 2)
-        cv2.polylines(chk, [pts], False, (20, 175, 20), 2)
-        # 在上部放标签
-        lx, ly = ls.coords[min(5, len(ls.coords) - 1)]
-        cv2.rectangle(chk, (int(lx) - 28, int(ly) - 16), (int(lx) + 32, int(ly) + 8), (255, 255, 255), -1)
-        cv2.putText(chk, f"{lon_val:.0f}E", (int(lx) - 25, int(ly) + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (15, 120, 15), 2)
-    for lat_val, ls in geo["graticule_lat_lines"]:
-        pts = np.round(np.array(ls.coords)).astype(np.int32).reshape(-1, 1, 2)
-        cv2.polylines(chk, [pts], False, (0, 140, 235), 2)
-        lx, ly = ls.coords[min(5, len(ls.coords) - 1)]
-        cv2.rectangle(chk, (int(lx) - 10, int(ly) - 24), (int(lx) + 52, int(ly) - 2), (255, 255, 255), -1)
-        cv2.putText(chk, f"{lat_val:.0f}N", (int(lx) - 6, int(ly) - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 100, 200), 2)
-    cv2.imwrite(str(out_dir / "georef_check.jpg"), cv2.resize(chk, (int(w * 0.55), int(h * 0.55))), [cv2.IMWRITE_JPEG_QUALITY, 90])
     return geo
 
 
 if __name__ == "__main__":
     t0 = time.time()
-    slugs = sys.argv[1:] or profiles.all_slugs()
+    args = sys.argv[1:]
+    force = "--force" in args
+    slugs = [a for a in args if a != "--force"] or profiles.all_slugs()
     engine = ot.PaddleTextEngine(ROOT / "models" / "ocr", cpu_threads=8)
     print(f"OCR 引擎加载完成，耗时 {time.time() - t0:.1f}s", flush=True)
     for s in slugs:
-        run_georef_for_map(s, engine)
+        run_georef_for_map(s, engine, force=force)

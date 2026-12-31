@@ -2,6 +2,7 @@
 """单独运行 OCR 阶段并缓存结果（text_mask.png + ocr_items.json + labels_pixel.json），便于迭代调优其他模块。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import time
@@ -21,35 +22,122 @@ import render_preview as rp
 import profiles
 
 
+CACHE_META_NAME = "ocr_cache_meta.json"
+# 升级 OCR 检测/识别/后处理算法或改变缓存语义时递增，强制失效旧缓存
+CACHE_VERSION = 3
+# 阶段 1 OCR 依赖的代码模块，文件内容哈希自动随代码修改失效旧缓存
+# （含入口脚本自身：合并/去重后处理与落盘格式也在 run_ocr_stage.py 内）
+CACHE_CODE_FILES = ("ocr_text.py", "frame_grid.py", "run_ocr_stage.py")
+
+
+def _file_digest(path: Path) -> str | None:
+    """不存在返回 None，存在返回文件 SHA-256（用于缓存失效判定）。"""
+    if not path.exists():
+        return None
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _read_ocr_cache_key(cache_path: Path, meta_path: Path) -> str | None:
+    """读取缓存键：优先独立元数据文件，兼容旧版写在 ocr_items.json 列表首项的格式。"""
+    if meta_path.exists():
+        try:
+            m = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(m, dict) and isinstance(m.get("_cache_key"), str):
+                return m["_cache_key"]
+        except Exception:
+            pass
+    try:
+        raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return raw.get("_cache_key")
+        # 旧版把 _cache_key 塞在列表首项；空列表时无 key，视为未命中
+        if isinstance(raw, list) and raw and isinstance(raw[0], dict):
+            return raw[0].get("_cache_key")
+    except Exception:
+        pass
+    return None
+
+
+def _write_json_atomic(path: Path, data) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 def run_ocr_for_map(slug: str, rel_path: str, force: bool = False) -> dict:
     out_dir = HERE / "out" / slug
     out_dir.mkdir(parents=True, exist_ok=True)
     cache_path = out_dir / "ocr_items.json"
+    meta_path = out_dir / CACHE_META_NAME
     mask_path = out_dir / "text_mask.png"
     labels_path = out_dir / "labels_pixel.json"
 
     ink_cfg = profiles.get_profile(slug)["ink_color"]
     bgr = cv2.imread(str(ROOT / "original" / rel_path))
     h, w = bgr.shape[:2]
+    # 缓存命中条件：缓存版本 / 原图内容 / OCR 代码 / ink_color / knownBoxes / slug 均不变才复用
+    cache_key_new = json.dumps({
+        "version": CACHE_VERSION,
+        "slug": slug,
+        "sourceImage": rel_path,
+        "sourceSha256": _file_digest(ROOT / "original" / rel_path),
+        "codeSha256": {fn: _file_digest(HERE / fn) for fn in CACHE_CODE_FILES},
+        "ink_color": ink_cfg,
+        "knownBoxes": profiles.get_known_boxes(slug),
+    }, sort_keys=True, ensure_ascii=False)
+
     outer = fg.detect_outer_frame(bgr)
-    boxes = fg.detect_inner_boxes(bgr, outer)
+    known_boxes = profiles.get_known_boxes(slug)
+    boxes = fg.boxes_from_known(known_boxes, w, h) if known_boxes else fg.detect_inner_boxes(bgr, outer)
     inner = (outer[0] + 4, outer[1] + 4, outer[2] - 4, outer[3] - 4)
 
-    if cache_path.exists() and mask_path.exists() and labels_path.exists() and not force:
-        print(f"[{slug}] 加载 OCR 缓存...", flush=True)
-        raw = json.loads(cache_path.read_text(encoding="utf-8"))
-        items = []
-        for r in raw:
-            items.append(ot.BoxItem(
-                poly=np.array(r["poly"], np.float32),
-                det_score=r["det_score"], text=r["text"], rec_score=r["rec_score"],
-                color=r["color"], orient=r["orient"], width_px=r["width_px"], height_px=r["height_px"],
-                merged=r.get("merged", False),
-                char_polys=[np.array(p, np.float32) for p in r.get("char_polys", [])],
-            ))
-        labels = json.loads(labels_path.read_text(encoding="utf-8"))
-        tmask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
-        return {"bgr": bgr, "outer": outer, "inner": inner, "boxes": boxes, "items": items, "text_mask": tmask, "labels": labels, "out_dir": out_dir}
+    # 缓存命中时才读取缓存；未命中直接重算，绝不先删缓存再读已删文件
+    cache_ok = (
+        not force
+        and cache_path.exists() and mask_path.exists() and labels_path.exists()
+        and _read_ocr_cache_key(cache_path, meta_path) == cache_key_new
+    )
+    if cache_ok:
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, list):
+                raise ValueError("ocr_items.json 根节点须为列表")
+            items = []
+            for r in raw:
+                items.append(ot.BoxItem(
+                    poly=np.array(r["poly"], np.float32),
+                    det_score=r["det_score"], text=r["text"], rec_score=r["rec_score"],
+                    color=r["color"], orient=r["orient"], width_px=r["width_px"], height_px=r["height_px"],
+                    merged=r.get("merged", False),
+                    char_polys=[np.array(p, np.float32) for p in r.get("char_polys", [])],
+                ))
+            labels = json.loads(labels_path.read_text(encoding="utf-8"))
+            tmask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+            if tmask is None:
+                raise ValueError("text_mask.png 读取失败")
+            # 兼容旧版 key 写在列表首项的缓存：命中时升级出带版本号的独立元数据文件
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+                if not isinstance(meta, dict) or meta.get("version") != CACHE_VERSION:
+                    _write_json_atomic(meta_path, {"_cache_key": cache_key_new, "version": CACHE_VERSION})
+            except Exception:
+                _write_json_atomic(meta_path, {"_cache_key": cache_key_new, "version": CACHE_VERSION})
+            print(f"[{slug}] 加载 OCR 缓存（{len(items)} 条）...", flush=True)
+            return {"bgr": bgr, "outer": outer, "inner": inner, "boxes": boxes, "items": items, "text_mask": tmask, "labels": labels, "out_dir": out_dir}
+        except Exception as e:
+            print(f"[{slug}] OCR 缓存损坏（{e}），重新 OCR...", flush=True)
+    else:
+        print(f"[{slug}] OCR 缓存未命中（原图/OCR 代码/配置变更或缺失），重新 OCR...", flush=True)
+
+    # 进入重算路径：先移走旧元数据，避免重算中途崩溃后旧 key 仍与半新数据匹配
+    try:
+        meta_path.unlink(missing_ok=True)
+    except Exception:
+        pass
 
     t0 = time.time()
     engine = ot.PaddleTextEngine(ROOT / "models" / "ocr", cpu_threads=8)
@@ -93,8 +181,9 @@ def run_ocr_for_map(slug: str, rel_path: str, force: bool = False) -> dict:
         b["boxType"] = "legend" if ("图例" in joined or "Legend" in joined or "legend" in joined) else "inset"
 
     labels = ot.items_to_features(merged_items, inner, boxes)
+    # 先落盘三个缓存数据，最后写元数据文件；即使空 OCR 结果（[]）也记录缓存键
     labels_path.write_text(json.dumps(labels, ensure_ascii=False, indent=1), encoding="utf-8")
-    cache_path.write_text(json.dumps([
+    _write_json_atomic(cache_path, [
         {
             "poly": np.round(it.poly, 1).tolist(), "det_score": round(it.det_score, 4),
             "text": it.text, "rec_score": round(it.rec_score, 4), "color": it.color,
@@ -102,7 +191,8 @@ def run_ocr_for_map(slug: str, rel_path: str, force: bool = False) -> dict:
             "merged": it.merged, "char_polys": [np.round(p, 1).tolist() for p in it.char_polys],
         }
         for it in merged_items
-    ], ensure_ascii=False), encoding="utf-8")
+    ])
+    _write_json_atomic(meta_path, {"_cache_key": cache_key_new, "version": CACHE_VERSION})
 
     # 分类统计
     from collections import Counter

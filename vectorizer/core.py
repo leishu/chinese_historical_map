@@ -23,6 +23,33 @@ def thin_mask(mask: np.ndarray) -> np.ndarray:
     return skeletonize(np.asarray(mask) > 0, method="zhang").astype(np.uint8)
 
 
+def hysteresis_grow(
+    core_mask: np.ndarray,
+    low_mask: np.ndarray,
+    max_grow_px: int = 2,
+    max_thin_px: float = 0.0,
+) -> np.ndarray:
+    """双阈值（hysteresis）生长：以高置信核心为种子，只在低阈值掩膜内逐像素膨胀。
+
+    用于回收淡墨/抗锯齿边缘被固定颜色阈值切断的笔画，避免颜色连通性断裂；
+    低阈值像素若与核心不连通则不会被纳入。max_thin_px>0 时还要在低阈值掩膜里“薄”（
+    到背景距离 ≤ max_thin_px），防止向海域/湖泊底色等大片浅色区域涨大。
+    """
+    out = (core_mask > 0).astype(np.uint8)
+    low = (low_mask > 0).astype(np.uint8) | out
+    if max_thin_px > 0:
+        dt = cv2.distanceTransform(low, cv2.DIST_L2, 5)
+        low = (low & (dt <= float(max_thin_px))).astype(np.uint8) | out
+    k = disk_kernel(1)
+    for _ in range(max(0, int(max_grow_px))):
+        grown = cv2.dilate(out, k) & low
+        new = out | grown
+        if np.array_equal(new, out):
+            break
+        out = new
+    return out
+
+
 def _neighbors_count(skel: np.ndarray) -> np.ndarray:
     kernel = np.ones((3, 3), np.uint8)
     kernel[1, 1] = 0

@@ -1,7 +1,11 @@
 # 按图符号规则表（Symbol Profile）
-# default 为当前 3 张标杆图实测确定的基线，值等价于历史硬编码常数；
+# default 为当前 3 张标杆图调优后的现行基线（并非历史硬编码常数的等价：
+# river_cyan 的 hysteresis/桥接拼接与 river_brown 的 prestitch/dash_min_runs 均已放宽，
+# 河道召回较早期版本上升，不承诺“与旧版零回归”）；
 # overrides 按 slug 覆盖体例差异与地图元数据。新增图幅时在此追加条目即可，
-# 无需改动各阶段入口脚本。数值阈值会被实际算法读取（见 profiles.py::get_profile）。
+# 无需改动各阶段入口脚本。数值阈值会被实际算法读取（见 profiles.py::get_profile），
+# features 体例开关与 knownBoxes 附注框坐标也均被 lines.py / run_*_stage.py 实际读取。
+# 键名、值类型/范围（含布尔开关与 knownBoxes 坐标）由 profiles.py 加载时校验，非法配置直接报错。
 default:
   # OCR 字色分类（ocr_text.ink_color_class）
   ink_color:
@@ -16,6 +20,8 @@ default:
     r_minus_g_gt: 5.0
     b_lab_lt: 125.0
     L_lt: 247.0
+    # 紫界色带邻域内的青色描边/蓝线抑制半径（按 scale 缩放；0 表示关闭）
+    cyan_suppress_px_scale: 10.0
   # 大海水体（lines._sea_polygons）
   sea:
     b_minus_r_gt: 26.0
@@ -32,29 +38,133 @@ default:
     g_minus_r_gt: 24.0
     b_minus_g_gt: -35.0
     b_gt: 185.0
+    # min_area=主图湖泊最小面积(px)；min_area_inset=附图内湖泊最小面积(px，附图分辨率低故更小)
     min_area: 280.0
+    min_area_inset: 120.0
     max_area_frac: 0.05
+    # 浅棕/棕色水体（云梦泽褐色水面、咸海等暖色湖面）：颜色只作候选，再经形态/实心度/文字重叠过滤
+    tan_h_lo: 14.0
+    tan_h_hi: 45.0
+    tan_s_lt: 118.0
+    tan_L_gt: 152.0
+    tan_L_lt: 224.0
+    tan_a_gt: -8.5
+    tan_a_lt: 12.0
+    tan_b_lab_gt: 5.0
+    tan_b_lab_lt: 36.0
+    tan_r_minus_b_gt: 12.0
+    tan_g_minus_b_gt: 8.0
+    tan_r_minus_g_gt: -10.0
+    tan_r_minus_g_lt: 28.0
+    tan_pixel_min_area: 80.0
+    tan_fill_hole: 180.0
+    tan_text_overlap_max: 0.55
+    tan_erode_min_px: 6.0
+    tan_min_solidity: 0.35
+    tan_min_extent: 0.22
+    # 棕色线提取时排除浅棕湖体及其轮廓的膨胀半径（按 scale 缩放）
+    tan_brown_exclude_scale: 8.0
+  # 青色古河道（river）：主掩膜 + 双阈值（hysteresis）低阈值扩展 + 断口桥接/拼接
+  # 主阈值为现行实测基线（非历史硬编码等价）；low_* 只在“与高置信核心连通”的前提下沿边缘补像素，抑制淡墨断点
+  river_cyan:
+    h_lo: 58
+    h_hi: 104
+    g_minus_r_gt: 18.0
+    b_minus_r_gt: 14.0
+    s_gt: 62.0
+    L_lt: 212.0
+    low_h_lo: 50
+    low_h_hi: 112
+    low_g_minus_r_gt: 9.0
+    low_b_minus_r_gt: 6.0
+    low_s_gt: 30.0
+    low_L_lt: 234.0
+    hyst_grow_px: 2
+    # 低阈值掩膜内“薄”像素才算笔画（到背景距离上限，防涨进海域/湖泊底色）
+    hyst_max_thin_px: 6.0
+    # 桥接/拼接放宽（跨过文字、经纬网与其他图层的断口）
+    bridge_px_scale: 36.0
+    bridge_angle_deg: 46.0
+    stitch_px_scale: 34.0
+    stitch_angle_deg: 42.0
+    bridge_over_any: true
+    min_len_scale: 24.0
+  # 棕色今河流（river-brown）/点横线（boundary-admin）候选掩膜
+  river_brown:
+    b_minus_a_gt: 14.0
+    L_lt: 202.0
+    L_gt: 48.0
+    s_gt: 48.0
+    low_b_minus_a_gt: 8.0
+    low_L_lt: 226.0
+    low_L_gt: 38.0
+    low_s_gt: 30.0
+    hyst_grow_px: 2
+    hyst_max_thin_px: 6.0
+    # 判定实线/点横线前先跨断口拼接（避免残段被误判为行政界线）
+    prestitch_px_scale: 24.0
+    prestitch_turn_deg: 36.0
+    stitch_px_scale: 16.0
+    stitch_turn_deg: 38.0
+    # 点横线节律判据：至少需要这么多段短划（断成几段的实线不算点横线）
+    dash_min_runs: 5
+    min_len_scale: 38.0
+  # 蓝色短横虚线沼泽（swamp）：短横连通域 + 颜色 + 局部密度聚类，从 river 剥离
+  swamp:
+    min_dash_w: 3
+    max_dash_w_scale: 18.0
+    max_dash_h_scale: 4.0
+    min_dash_area: 3
+    min_fill: 0.32
+    h_lo: 50.0
+    h_hi: 100.0
+    s_gt: 30.0
+    g_minus_b_gt: 3.0
+    g_minus_r_gt: 35.0
+    b_minus_r_gt: 12.0
+    g_gt: 110.0
+    g_lt: 240.0
+    cluster_radius_scale: 12.0
+    cluster_min_dashes: 40
+    remove_dilate_px: 1
+  # 内图框（青色 neatline）检测与排除：四边平行线覆盖率扫描 + 邻域 padding
+  neatline_erase:
+    scan_scale: 90.0
+    coverage_min: 0.35
+    gap_tol_px: 3
+    min_band_px: 2
+    pad_px: 4
+  # 经纬网擦除：经纬网走廊内只擦“不向两侧延续”的细线像素（交叉点处的河流像素保留）
+  graticule_erase:
+    band_px: 7
+    verified_band_scale: 9.0
+    guard_span_px: 3
   # 棕线实/点划拆分（lines.extract_lines）
   brown_split:
     small_frac_min: 0.58
     far_frac_max: 0.36
     span_thresh_scale: 24.0
-  # 配准质量门禁（georef.GEOREF_GATE）；分档阈值见 georef.GEOREF_QUALITY_TIERS
+  # 配准质量门禁（边框位置残差 px 上限）
   georef_gate:
     medianAbsMax: 12.0
     maxAbsMax: 40.0
-  # 体例开关（声明性：写入 meta.json.profile，供前端与批处理预扫描读取；
-  # 不改变现有 3 图执行路径，避免缓存回归）
+  # 配准质量分档（边框残差中位数 / 最大值，严格小于；未落入任何档则记为 fair）
+  georef_quality_tiers:
+    high: [2.0, 6.0]
+    good: [5.0, 12.0]
+  # 体例开关（lines.extract_lines 实际读取：关闭即不提取对应图层；同时写入 meta.json.profile）
   features:
     purple_boundary: true
     coastline: true
     ancient_coastline: true
     graticule: true
+    swamp: true
 
 overrides:
   jz_xihan:
     sourceImage: 西汉/荆州刺史部.jpg
     title: 西汉·荆州刺史部
+    # knownBoxes 非空时跳过 frame_grid.detect_inner_boxes 自动检测，直接用人工确认的附注框
     note: 重点核对：① 洪湖等蓝色湖泊是否成面、是否与古河道区分；② 棕色细实线（今河流）与棕色点横线（行政界线）分层是否正确；③ 左上《宛县附近》附图内部已做色块/线/字纯矢量化并清除内部经纬网。
     knownBoxes: [[0, 1, 511, 511]]
     features:

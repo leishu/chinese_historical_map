@@ -55,8 +55,12 @@ function listMaps() {
     } catch {
       continue;
     }
+    // 只展示配准通过的图幅（与 README 一致）；配准失败/未完成的目录不暴露给前端
+    if (meta.georefOk !== true) continue;
     const dir = path.join(OUT_DIR, entry.name);
     const files = fs.readdirSync(dir);
+    // 需要主图地理矢量存在，否则前端会拉 404
+    if (!files.includes('labels.geojson') || !files.includes('lines.geojson') || !files.includes('polygons.geojson')) continue;
     maps.push({
       slug: entry.name,
       title: meta.title || entry.name,

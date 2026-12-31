@@ -24,7 +24,8 @@
 │   ├── frame_grid.py          # 外图框内边界与内部附注框检测
 │   ├── ocr_text.py            # PaddleOCR 封装、竖排处理、字色分类、文字掩膜
 │   ├── core.py / graticule.py # 骨架追踪、折线缝合、经纬网检测与窄带擦除
-│   ├── lines.py               # 紫界、青河、棕线、海岸线、湖泊、色块提取
+│   ├── lines.py               # 紫界、青河、沼泽、棕线、海岸线、蓝色/浅棕湖泊、色块提取
+│   ├── profiles.py / profiles.yaml  # 按图符号规则表（阈值 / 体例开关 / 附注框坐标）
 │   ├── georef.py              # 边框读数解析、经纬网编号、二次多项式坐标映射
 │   ├── render_preview.py      # 像素核对图渲染与 SVG 分组导出
 │   ├── run_ocr_stage.py       # 阶段 1：OCR 入口与缓存
@@ -104,6 +105,8 @@ export TMPDIR=/home/leishu/workspace/.tmp
 .venv-ocr/bin/python vectorizer/build_benchmark_review.py
 ```
 
+注：阶段 3 会复用 `georef_debug.json` 里缓存的四边框经纬度 OCR 读数；改了边框读数代码或替换原图时，在步骤 2/4 加 `--force` 忽略该缓存。阶段 3 配准失败时会删除旧的 `*.geojson` 与 `graticule_verified_px.json`，并在 `meta.json` 写 `georefOk=false` / `artifactsValid=false`，下游不会再误用。
+
 打开 `vectorizer/out/benchmark_review/index.html` 可并排核对原图、纯矢量 SVG 与配准结果，无需启动服务器。
 
 **单图产物**位于 `vectorizer/out/<slug>/`：
@@ -121,7 +124,7 @@ cd web
 npm start          # 或 node server.mjs，访问 http://127.0.0.1:4173/
 ```
 
-服务自动扫描 `vectorizer/out/*/meta.json` 展示所有配准通过的图幅（新增图幅无需改代码）。支持 5 种视图：地理矢量（MapLibre GL 分层 GeoJSON + Canvas 文字）、像素矢量（含附图与图例的 SVG）、并排对比、配准核查、原图；并提供图层开关、原图核对强度滑杆、地名检索定位、要素详情与 GeoJSON/SVG 下载。详见 `web/README.md`。
+服务自动扫描 `vectorizer/out/*/meta.json`，只展示 `georefOk = true` 且主图 GeoJSON 齐备的图幅（新增图幅无需改代码；配准失败的图幅及其旧产物会被阶段 3 清理，不会混进推荐列表）。支持 5 种视图：地理矢量（MapLibre GL 分层 GeoJSON + Canvas 文字）、像素矢量（含附图与图例的 SVG）、并排对比、配准核查、原图；并提供图层开关、原图核对强度滑杆、地名检索定位、要素详情与 GeoJSON/SVG 下载。详见 `web/README.md`。
 
 ---
 
@@ -133,9 +136,10 @@ npm start          # 或 node server.mjs，访问 http://127.0.0.1:4173/
 | --- | --- | --- |
 | 紫色粗/细线 | 主政区界（部界、省界、府界） | `boundary-major` |
 | 青色粗线 + 青色注记 | 历史古河道、古水系 | `river` |
+| 蓝色短横虚线簇 | 沼泽（云梦泽等） | `swamp` |
 | 棕色细实线 + 棕色河名 | 今河流（现代参考） | `river-brown` |
 | 棕色点横线 | 行政区划界线 | `boundary-admin` |
-| 浅蓝湖水 / 浅蓝海水外缘 | 湖泊 / 今海岸线 | `lake` / `coastline-modern` |
+| 浅蓝湖水、浅棕/棕色暖色湖面 / 浅蓝海水外缘 | 湖泊 / 今海岸线 | `lake` / `coastline-modern` |
 | 黑 / 棕 / 青文字 | 古地名 / 今地名 / 水系注记 | `labels-black` / `labels-brown` / `labels-cyan` |
 
 经纬网配准先由边框经纬度读数 OCR 解析网格编号与步长，再用二次多项式拟合 `pixel → (lon, lat)`；边界残差与验证经纬线记录在 `meta.json` 中，用于判断该图是否可导出 GeoJSON（`georefOk`）。
@@ -144,17 +148,17 @@ npm start          # 或 node server.mjs，访问 http://127.0.0.1:4173/
 
 ## 当前进度与已知边界
 
-3 张标杆图均已完成配准与导出（`georefOk = true`）；西汉荆州刺史部边框残差中位 0.64 px / 最大 1.86 px，清湖北 0.62 / 1.73 px，春秋全图 9.36 / 16.83 px。文字主图保留率均在 99% 以上。
+3 张标杆图均已完成配准与导出（`georefOk = true`）；西汉荆州刺史部边框残差中位 0.69 px / 最大 1.91 px，清湖北 0.61 / 1.78 px，春秋全图 9.36 / 16.88 px。文字主图保留率均在 99% 以上。
 
 已知边界（详见 `vectorizer/DESIGN.md` §8）：
 
 1. 古海岸线召回保守（仅保留高置信弧段）；
 2. `boundary-admin` 短碎点划界段召回有限；
-3. 湖沼短青晕线符号仍有少量混入古河道，可在图层面板单独关闭核对；
+3. 成片蓝短横虚线已拆为 `swamp` 图层并从古河道扣除；稀疏沼泽（<40 条短横）与零星湖滩晕线仍可能留在 `river`，可在图层面板分别关闭核对；
 4. 图例符号以圆环近似，线型小样未展开；
 5. 极小字、异体字、密集竖排注记存在 OCR 固有误差。
 
-面向剩余 308 张批处理的方向：先轻量预扫描按符号体例聚类，再为每类定义 Symbol Profile 规则表（YAML/JSON）分批跑，而非把当前阈值当全局常数硬套。
+面向剩余 308 张批处理：Symbol Profile 规则表已落地为 `vectorizer/profiles.yaml` + `profiles.py`（含 `features` 体例开关、`knownBoxes` 人工附注框、配置键与值/范围校验，阶段 1/2 按输入指纹缓存失效），新增图幅只需在 `overrides` 追加条目。下一步是轻量预扫描按符号体例聚类，再为每簇各补一份规则表分批跑，而非把当前阈值当全局常数硬套。
 
 ---
 

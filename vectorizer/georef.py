@@ -31,11 +31,21 @@ GEOREF_QUALITY_TIERS = (
 )
 
 
-def _georef_quality(med_abs: float, max_abs: float, gate_ok: bool) -> str:
-    """按边框位置残差给配准结果分档；gate_ok=False 时一律 fail。"""
+def _georef_quality(med_abs: float, max_abs: float, gate_ok: bool, tiers=None) -> str:
+    """按边框位置残差给配准结果分档；gate_ok=False 时一律 fail。
+
+    tiers 可由 profiles.yaml 的 georef_quality_tiers 覆盖（dict 或 (name, med, max) 序列），
+    每次按中位残差上限升序比较，保证 high ⊂ good ⊂ 门禁通过集。
+    """
     if not gate_ok:
         return "fail"
-    for tier, med_max, max_max in GEOREF_QUALITY_TIERS:
+    if tiers is None:
+        pairs = list(GEOREF_QUALITY_TIERS)
+    elif isinstance(tiers, dict):
+        pairs = [(k, float(v[0]), float(v[1])) for k, v in tiers.items()]
+    else:
+        pairs = [(t[0], float(t[1]), float(t[2])) for t in tiers]
+    for tier, med_max, max_max in sorted(pairs, key=lambda t: t[1]):
         if med_abs < med_max and max_abs < max_max:
             return tier
     return "fair"
@@ -699,6 +709,74 @@ def _border_pos_residuals(inl: list, model: dict, inner: tuple, side: str) -> li
     return res
 
 
+def _border_only_meridians(lt_inl: list, lb_inl: list, inner: tuple) -> dict[float, dict]:
+    """关闭经纬网时的降级经线：仅由顶/底边框度数内点连接（或按共同度数收敛斜率外推）生成直线经线。
+
+    这些线不是被验证的网格曲线，仅用于给二次多项式标量场提供最低限度的经度约束；
+    弧度/经线收敛主要由高权重的边框内点决定。
+    """
+    x0, y0, x1, y1 = [float(v) for v in inner]
+    ya, yb = y0 + 6.0, y1 - 6.0
+    top = {v: p for p, v, _ in lt_inl}
+    bot = {v: p for p, v, _ in lb_inl}
+    common = sorted(set(top) & set(bot))
+    slopes = [(bot[v] - top[v]) / (yb - ya) for v in common]
+    slope = float(np.median(slopes)) if slopes else 0.0
+    out: dict[float, dict] = {}
+    for v in sorted(set(top) | set(bot)):
+        if v in top and v in bot:
+            pa, pb = top[v], bot[v]
+        elif v in top:
+            pa, pb = top[v], top[v] + slope * (yb - ya)
+        else:
+            pb, pa = bot[v], bot[v] - slope * (yb - ya)
+        a = (pb - pa) / (yb - ya)
+        ys = np.linspace(ya, yb, 25)
+        xs = pa + a * (ys - ya)
+        out[v] = {
+            "line": LineString(np.column_stack([xs, ys])),
+            "coef": np.array([a, pa - a * ya]),
+            "span": float(yb - ya), "rms": 0.0,
+            "obs_lo": ya, "obs_hi": yb,
+            "top_x": float(pa), "bot_x": float(pb),
+        }
+    return out
+
+
+def _border_only_parallels(ll_inl: list, lr_inl: list, inner: tuple) -> dict[float, dict]:
+    """关闭经纬网时的降级纬线：仅由左/右边框度数内点连接（或按共同度数收敛斜率外推）生成直线纬线。
+
+    与 _border_only_meridians 对称，不依赖青色像素覆盖率搜索；这些线不是被验证的网格曲线，
+    仅用于给二次多项式标量场提供最低限度的纬度约束，弧度主要由高权重边框内点决定。
+    """
+    x0, y0, x1, y1 = [float(v) for v in inner]
+    xa, xb = x0 + 6.0, x1 - 6.0
+    left = {v: p for p, v, _ in ll_inl}
+    right = {v: p for p, v, _ in lr_inl}
+    common = sorted(set(left) & set(right))
+    slopes = [(right[v] - left[v]) / (xb - xa) for v in common]
+    slope = float(np.median(slopes)) if slopes else 0.0
+    out: dict[float, dict] = {}
+    for v in sorted(set(left) | set(right)):
+        if v in left and v in right:
+            pa, pb = left[v], right[v]
+        elif v in left:
+            pa, pb = left[v], left[v] + slope * (xb - xa)
+        else:
+            pb, pa = right[v], right[v] - slope * (xb - xa)
+        a = (pb - pa) / (xb - xa)
+        xs = np.linspace(xa, xb, 25)
+        ys = pa + a * (xs - xa)
+        out[v] = {
+            "line": LineString(np.column_stack([xs, ys])),
+            "coef": np.array([a, pa - a * xa]),
+            "span": float(xb - xa), "rms": 0.0,
+            "obs_lo": xa, "obs_hi": xb,
+            "left_y": float(pa), "right_y": float(pb),
+        }
+    return out
+
+
 def build_georeferencing(
     bgr: np.ndarray,
     inner: tuple[int, int, int, int],
@@ -708,8 +786,18 @@ def build_georeferencing(
     box_mask: np.ndarray | None = None,
     border_weight: float = 100.0,
     gate: dict | None = None,
+    tiers=None,
+    cyan_cfg: dict | None = None,
+    allow_border_only: bool = False,
 ) -> dict[str, Any]:
-    """基于四边度数内点 + 极点射线经线 + 圆弧垂距搜索纬线的二次多项式标量场配准。"""
+    """基于四边度数内点 + 极点射线经线 + 圆弧垂距搜索纬线的二次多项式标量场配准。
+
+    cyan_cfg 为 profiles.yaml 的 river_cyan 分支，须与经纬网检测（graticule.detect_graticule_lines）
+    和阶段 2 线条提取使用同一份配置，否则阶段 3 的精验网格会用另一套阈值“回流”。
+
+    allow_border_only=True（features.graticule=false 时传入）用于降级：不依赖经纬网曲线，
+    仅以四边框度数内点构造直线经线与纬线参与二次多项式拟合，并强制质量不高于 fair 且标注降级原因。
+    """
     import graticule as grd
 
     x0, y0, x1, y1 = [float(v) for v in inner]
@@ -743,11 +831,18 @@ def build_georeferencing(
     # 1. 经线：已追踪直线匹配 + 极点射线走廊补全边框有注记的经线
     mdata = [d for m in meridians for d in [_fit_meridian_candidate(m, inner)] if d is not None]
     lon_curves = _match_meridians_neatline(mdata, inner, lt_inl, lb_inl)
-    cyan = grd.cyan_teal_mask(bgr)
+    border_only = False
+    if allow_border_only and len(lon_curves) < 3:
+        # 关闭经纬网时的降级：没有已验证网格曲线，仅由边框读数构造直线经线参与拟合
+        lon_curves = _border_only_meridians(lt_inl, lb_inl, inner)
+        border_only = True
+        stats["method"] = "border_poly2_v4_border_only"
+        stats["graticuleDisabled"] = True
+    cyan = grd.cyan_teal_mask(bgr, cyan_cfg)
     # 附图/图例框区域在射线吸附和圆弧覆盖率计算中作为遮挡扣除，不计入分母
     if box_mask is None:
         box_mask = np.zeros(bgr.shape[:2], dtype=np.uint8)
-    apex = _estimate_meridian_apex(lon_curves, inner)
+    apex = None if border_only else _estimate_meridian_apex(lon_curves, inner)
     ray_added = []
     if apex is not None:
         for p_t, val, _ in lt_inl:
@@ -765,22 +860,25 @@ def build_georeferencing(
                 lon_curves[val] = d
                 ray_added.append(val)
 
-    # 2. 纬线：对左右内点纬度并集，由本侧或对侧（内点线性外推）得到左右交点位置，搜索圆弧垂距使青色覆盖率最高
-    dist_to_cyan = cv2.distanceTransform((1 - (cyan > 0).astype(np.uint8)).astype(np.uint8), cv2.DIST_L2, 3)
-    all_lats = sorted({v for _, v, _ in ll_inl + lr_inl}, reverse=True)
+    # 2. 纬线：border_only 时纯由左右边框读数构造直线；正常模式则搜索圆弧垂距使青色覆盖率最高
     lat_curves = {}
     arc_cov = {}
-    for lv in all_lats:
-        l_pts = [p for p, v, _ in ll_inl if abs(v - lv) < 1e-3]
-        r_pts = [p for p, v, _ in lr_inl if abs(v - lv) < 1e-3]
-        yl = l_pts[0] if l_pts else float(np.polyval(np.polyfit([v for _, v, _ in ll_inl], [p for p, _, _ in ll_inl], 1), lv))
-        yr = r_pts[0] if r_pts else float(np.polyval(np.polyfit([v for _, v, _ in lr_inl], [p for p, _, _ in lr_inl], 1), lv))
-        if not (y0 - 0.05 * (y1 - y0) <= yl <= y1 + 0.05 * (y1 - y0) and y0 - 0.05 * (y1 - y0) <= yr <= y1 + 0.05 * (y1 - y0)):
-            continue
-        d, cov = _find_parallel_arc(yl, yr, inner, cyan, box_mask, dist_to_cyan)
-        arc_cov[lv] = round(cov, 3)
-        if d is not None:
-            lat_curves[lv] = d
+    if border_only:
+        lat_curves = _border_only_parallels(ll_inl, lr_inl, inner)
+    else:
+        dist_to_cyan = cv2.distanceTransform((1 - (cyan > 0).astype(np.uint8)).astype(np.uint8), cv2.DIST_L2, 3)
+        all_lats = sorted({v for _, v, _ in ll_inl + lr_inl}, reverse=True)
+        for lv in all_lats:
+            l_pts = [p for p, v, _ in ll_inl if abs(v - lv) < 1e-3]
+            r_pts = [p for p, v, _ in lr_inl if abs(v - lv) < 1e-3]
+            yl = l_pts[0] if l_pts else float(np.polyval(np.polyfit([v for _, v, _ in ll_inl], [p for p, _, _ in ll_inl], 1), lv))
+            yr = r_pts[0] if r_pts else float(np.polyval(np.polyfit([v for _, v, _ in lr_inl], [p for p, _, _ in lr_inl], 1), lv))
+            if not (y0 - 0.05 * (y1 - y0) <= yl <= y1 + 0.05 * (y1 - y0) and y0 - 0.05 * (y1 - y0) <= yr <= y1 + 0.05 * (y1 - y0)):
+                continue
+            d, cov = _find_parallel_arc(yl, yr, inner, cyan, box_mask, dist_to_cyan)
+            arc_cov[lv] = round(cov, 3)
+            if d is not None:
+                lat_curves[lv] = d
 
     # 3. 二次多项式标量场拟合（边框点高权重 + 网格曲线采样点低权重），剔除个别离群边框点后精修
     def build_models(lt_use, lb_use, ll_use, lr_use):
@@ -844,6 +942,17 @@ def build_georeferencing(
         "latRange": [round(min(lats), 2), round(max(lats), 2)],
         "borderNumbers": {k: [(round(a, 1), round(b, 1), round(sc, 2), t) for a, b, sc, t in v] for k, v in border_nums.items()},
     })
+    if border_only:
+        # 降级经/纬线来自边框读数而非验证过的网格曲线，不计入「验证经线/纬线」
+        stats["borderOnlyMeridians"] = stats["verifiedMeridians"]
+        stats["borderOnlyParallels"] = stats["verifiedParallels"]
+        stats["borderOnlyLonValues"] = stats["lonValues"]
+        stats["borderOnlyLatValues"] = stats["latValues"]
+        stats["verifiedMeridians"] = 0
+        stats["verifiedParallels"] = 0
+        stats["lonValues"] = []
+        stats["latValues"] = []
+        stats["latArcCoverage"] = {}
     g = {**GEOREF_GATE, **(gate or {})}
     gate_ok = bool(
         mono_lon and mono_lat
@@ -853,8 +962,12 @@ def build_georeferencing(
         and stats["latRange"][1] - stats["latRange"][0] >= 1.0
     )
     stats["ok"] = gate_ok
-    stats["quality"] = _georef_quality(med_abs, max_abs, gate_ok)
+    stats["quality"] = _georef_quality(med_abs, max_abs, gate_ok, tiers)
     stats["qualityLabel"] = GEOREF_QUALITY_LABELS[stats["quality"]]
+    if border_only and gate_ok:
+        # 无经纬网交叉验证，仅符合边框残差门禁，质量不高于 fair 并如实标注
+        stats["quality"] = "fair"
+        stats["qualityLabel"] = "仅边框读数降级配准（未启用经纬网，需复核）"
     if not stats["ok"]:
         stats["failReason"] = (
             f"校验未通过: mono=({mono_lon},{mono_lat}) mer={len(lon_curves)} par={len(lat_curves)} "
