@@ -50,6 +50,14 @@
           <span id="origOpacityVal" class="mono">0%</span>
         </label>
         <div class="hint-small">地理矢量视图下将扫描图按四角坐标叠到地图；「像素矢量」视图下控制矢量浓度。</div>
+        <div class="blink-group">
+          <label class="toggle-item"><input type="checkbox" id="geoBlink"><span>地理视图 A/B 闪烁</span></label>
+          <div class="hint-small">检验配准效果。<b>原图叠加为四角仿射近似</b>（非逐点二次多项式反算），边缘小偏移不一定是配准模型问题。</div>
+        </div>
+        <div class="blink-group">
+          <label class="toggle-item"><input type="checkbox" id="pxBlink"><span>像素视图 A/B 闪烁</span></label>
+          <div class="hint-small">在「像素矢量」视图交替显示原图与纯矢量 SVG，检验矢量化几何对齐。</div>
+        </div>
       </section>
 
       <section class="panel grow">
@@ -107,6 +115,7 @@
         </div>
       </div>
 
+      <div class="blink-badge" id="blinkBadge" hidden></div>
       <div class="statusbar" id="statusBar">加载中…</div>
     </main>
 

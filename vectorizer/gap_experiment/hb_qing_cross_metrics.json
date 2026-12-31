@@ -1,0 +1,106 @@
+{
+  "slug": "hb_qing",
+  "controls": [
+    "river_cyan.bridge_forbid_crossing=true",
+    "purple_core.pb_bridge_allow_color=true",
+    "purple_core.pb_bridge_forbid_crossing=true"
+  ],
+  "before": {
+    "_crossings_all_lines": 201,
+    "kinds": {
+      "river": {
+        "segments": 366,
+        "total_len_px": 50598.1,
+        "short_lt50": 60,
+        "short_lt30": 10,
+        "endpoints": 732,
+        "A_straight_gap": 0,
+        "B_curved_gap": 92,
+        "gap_candidates_AB": 92,
+        "D_junction": 436
+      },
+      "river-brown": {
+        "segments": 206,
+        "total_len_px": 20922.3,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 412,
+        "A_straight_gap": 3,
+        "B_curved_gap": 44,
+        "gap_candidates_AB": 47,
+        "D_junction": 205
+      },
+      "boundary-major": {
+        "segments": 97,
+        "total_len_px": 22822.2,
+        "short_lt50": 12,
+        "short_lt30": 0,
+        "endpoints": 194,
+        "A_straight_gap": 1,
+        "B_curved_gap": 25,
+        "gap_candidates_AB": 26,
+        "D_junction": 127
+      },
+      "boundary-admin": {
+        "segments": 54,
+        "total_len_px": 6957.3,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 108,
+        "A_straight_gap": 0,
+        "B_curved_gap": 5,
+        "gap_candidates_AB": 5,
+        "D_junction": 6
+      }
+    }
+  },
+  "after": {
+    "_crossings_all_lines": 188,
+    "kinds": {
+      "river": {
+        "segments": 364,
+        "total_len_px": 49021.2,
+        "short_lt50": 64,
+        "short_lt30": 11,
+        "endpoints": 728,
+        "A_straight_gap": 0,
+        "B_curved_gap": 93,
+        "gap_candidates_AB": 93,
+        "D_junction": 442
+      },
+      "river-brown": {
+        "segments": 206,
+        "total_len_px": 20922.3,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 412,
+        "A_straight_gap": 3,
+        "B_curved_gap": 44,
+        "gap_candidates_AB": 47,
+        "D_junction": 205
+      },
+      "boundary-major": {
+        "segments": 95,
+        "total_len_px": 22934.6,
+        "short_lt50": 11,
+        "short_lt30": 0,
+        "endpoints": 190,
+        "A_straight_gap": 1,
+        "B_curved_gap": 24,
+        "gap_candidates_AB": 25,
+        "D_junction": 124
+      },
+      "boundary-admin": {
+        "segments": 54,
+        "total_len_px": 6957.3,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 108,
+        "A_straight_gap": 0,
+        "B_curved_gap": 5,
+        "gap_candidates_AB": 5,
+        "D_junction": 6
+      }
+    }
+  }
+}

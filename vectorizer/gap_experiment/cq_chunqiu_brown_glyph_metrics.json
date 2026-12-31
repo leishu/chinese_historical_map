@@ -1,0 +1,190 @@
+{
+  "slug": "cq_chunqiu",
+  "baseline": "含交叉检测 + 紫界放行底图（本轮前）",
+  "stepA": {
+    "desc": "棕河 stitch_px_scale=30",
+    "metrics": {
+      "_crossings_all_lines": 346,
+      "kinds": {
+        "river": {
+          "segments": 294,
+          "total_len_px": 37647.1,
+          "short_lt50": 81,
+          "short_lt30": 15,
+          "endpoints": 588,
+          "A_straight_gap": 0,
+          "B_curved_gap": 173,
+          "gap_candidates_AB": 173,
+          "D_junction": 1123
+        },
+        "river-brown": {
+          "segments": 276,
+          "total_len_px": 47672.3,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 552,
+          "A_straight_gap": 10,
+          "B_curved_gap": 78,
+          "gap_candidates_AB": 88,
+          "D_junction": 363
+        },
+        "boundary-admin": {
+          "segments": 21,
+          "total_len_px": 6705.2,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 42,
+          "A_straight_gap": 0,
+          "B_curved_gap": 0,
+          "gap_candidates_AB": 0,
+          "D_junction": 4
+        },
+        "coastline-modern": {
+          "segments": 1,
+          "total_len_px": 9486.6,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 2,
+          "A_straight_gap": 0,
+          "B_curved_gap": 0,
+          "gap_candidates_AB": 0,
+          "D_junction": 0
+        },
+        "coastline-ancient": {
+          "segments": 9,
+          "total_len_px": 2171.9,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 18,
+          "A_straight_gap": 0,
+          "B_curved_gap": 0,
+          "gap_candidates_AB": 0,
+          "D_junction": 1
+        }
+      }
+    }
+  },
+  "stepB": {
+    "desc": "+ 字墨迹级去字（brown_glyph_dark_text；hb_qing 另开 pb_bridge_glyph_text）",
+    "metrics": {
+      "_crossings_all_lines": 346,
+      "kinds": {
+        "river": {
+          "segments": 294,
+          "total_len_px": 37647.1,
+          "short_lt50": 81,
+          "short_lt30": 15,
+          "endpoints": 588,
+          "A_straight_gap": 0,
+          "B_curved_gap": 173,
+          "gap_candidates_AB": 173,
+          "D_junction": 1123
+        },
+        "river-brown": {
+          "segments": 276,
+          "total_len_px": 47672.9,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 552,
+          "A_straight_gap": 10,
+          "B_curved_gap": 78,
+          "gap_candidates_AB": 88,
+          "D_junction": 363
+        },
+        "boundary-admin": {
+          "segments": 21,
+          "total_len_px": 6705.2,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 42,
+          "A_straight_gap": 0,
+          "B_curved_gap": 0,
+          "gap_candidates_AB": 0,
+          "D_junction": 4
+        },
+        "coastline-modern": {
+          "segments": 1,
+          "total_len_px": 9486.6,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 2,
+          "A_straight_gap": 0,
+          "B_curved_gap": 0,
+          "gap_candidates_AB": 0,
+          "D_junction": 0
+        },
+        "coastline-ancient": {
+          "segments": 9,
+          "total_len_px": 2171.9,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 18,
+          "A_straight_gap": 0,
+          "B_curved_gap": 0,
+          "gap_candidates_AB": 0,
+          "D_junction": 1
+        }
+      }
+    }
+  },
+  "before": {
+    "_crossings_all_lines": 343,
+    "kinds": {
+      "river": {
+        "segments": 294,
+        "total_len_px": 37647.1,
+        "short_lt50": 81,
+        "short_lt30": 15,
+        "endpoints": 588,
+        "A_straight_gap": 0,
+        "B_curved_gap": 173,
+        "gap_candidates_AB": 173,
+        "D_junction": 1123
+      },
+      "river-brown": {
+        "segments": 280,
+        "total_len_px": 47557.0,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 560,
+        "A_straight_gap": 14,
+        "B_curved_gap": 79,
+        "gap_candidates_AB": 93,
+        "D_junction": 375
+      },
+      "boundary-admin": {
+        "segments": 21,
+        "total_len_px": 6705.2,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 42,
+        "A_straight_gap": 0,
+        "B_curved_gap": 0,
+        "gap_candidates_AB": 0,
+        "D_junction": 4
+      },
+      "coastline-modern": {
+        "segments": 1,
+        "total_len_px": 9486.6,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 2,
+        "A_straight_gap": 0,
+        "B_curved_gap": 0,
+        "gap_candidates_AB": 0,
+        "D_junction": 0
+      },
+      "coastline-ancient": {
+        "segments": 9,
+        "total_len_px": 2171.9,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 18,
+        "A_straight_gap": 0,
+        "B_curved_gap": 0,
+        "gap_candidates_AB": 0,
+        "D_junction": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "slug": "hb_qing",
+  "baseline": "含交叉检测 + 紫界放行底图（本轮前）",
+  "stepA": {
+    "desc": "棕河 stitch_px_scale=30",
+    "metrics": {
+      "_crossings_all_lines": 188,
+      "kinds": {
+        "river": {
+          "segments": 364,
+          "total_len_px": 49021.2,
+          "short_lt50": 64,
+          "short_lt30": 11,
+          "endpoints": 728,
+          "A_straight_gap": 0,
+          "B_curved_gap": 93,
+          "gap_candidates_AB": 93,
+          "D_junction": 442
+        },
+        "river-brown": {
+          "segments": 205,
+          "total_len_px": 20955.3,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 410,
+          "A_straight_gap": 2,
+          "B_curved_gap": 44,
+          "gap_candidates_AB": 46,
+          "D_junction": 203
+        },
+        "boundary-major": {
+          "segments": 95,
+          "total_len_px": 22934.6,
+          "short_lt50": 11,
+          "short_lt30": 0,
+          "endpoints": 190,
+          "A_straight_gap": 1,
+          "B_curved_gap": 24,
+          "gap_candidates_AB": 25,
+          "D_junction": 124
+        },
+        "boundary-admin": {
+          "segments": 54,
+          "total_len_px": 6957.3,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 108,
+          "A_straight_gap": 0,
+          "B_curved_gap": 5,
+          "gap_candidates_AB": 5,
+          "D_junction": 6
+        }
+      }
+    }
+  },
+  "stepB": {
+    "desc": "+ 字墨迹级去字（brown_glyph_dark_text；hb_qing 另开 pb_bridge_glyph_text）",
+    "metrics": {
+      "_crossings_all_lines": 192,
+      "kinds": {
+        "river": {
+          "segments": 364,
+          "total_len_px": 49021.2,
+          "short_lt50": 64,
+          "short_lt30": 11,
+          "endpoints": 728,
+          "A_straight_gap": 0,
+          "B_curved_gap": 93,
+          "gap_candidates_AB": 93,
+          "D_junction": 442
+        },
+        "river-brown": {
+          "segments": 206,
+          "total_len_px": 21260.6,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 412,
+          "A_straight_gap": 2,
+          "B_curved_gap": 43,
+          "gap_candidates_AB": 45,
+          "D_junction": 198
+        },
+        "boundary-major": {
+          "segments": 95,
+          "total_len_px": 22934.6,
+          "short_lt50": 11,
+          "short_lt30": 0,
+          "endpoints": 190,
+          "A_straight_gap": 1,
+          "B_curved_gap": 24,
+          "gap_candidates_AB": 25,
+          "D_junction": 124
+        },
+        "boundary-admin": {
+          "segments": 53,
+          "total_len_px": 7074.4,
+          "short_lt50": 0,
+          "short_lt30": 0,
+          "endpoints": 106,
+          "A_straight_gap": 0,
+          "B_curved_gap": 6,
+          "gap_candidates_AB": 6,
+          "D_junction": 6
+        }
+      }
+    }
+  },
+  "before": {
+    "_crossings_all_lines": 188,
+    "kinds": {
+      "river": {
+        "segments": 364,
+        "total_len_px": 49021.2,
+        "short_lt50": 64,
+        "short_lt30": 11,
+        "endpoints": 728,
+        "A_straight_gap": 0,
+        "B_curved_gap": 93,
+        "gap_candidates_AB": 93,
+        "D_junction": 442
+      },
+      "river-brown": {
+        "segments": 206,
+        "total_len_px": 20922.3,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 412,
+        "A_straight_gap": 3,
+        "B_curved_gap": 44,
+        "gap_candidates_AB": 47,
+        "D_junction": 205
+      },
+      "boundary-major": {
+        "segments": 95,
+        "total_len_px": 22934.6,
+        "short_lt50": 11,
+        "short_lt30": 0,
+        "endpoints": 190,
+        "A_straight_gap": 1,
+        "B_curved_gap": 24,
+        "gap_candidates_AB": 25,
+        "D_junction": 124
+      },
+      "boundary-admin": {
+        "segments": 54,
+        "total_len_px": 6957.3,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 108,
+        "A_straight_gap": 0,
+        "B_curved_gap": 5,
+        "gap_candidates_AB": 5,
+        "D_junction": 6
+      }
+    }
+  }
+}

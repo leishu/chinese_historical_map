@@ -22,6 +22,7 @@ from shapely.geometry import LineString, Polygon, mapping, shape
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lines as lines_mod
 import frame_grid as fg
+import feature_ids
 import profiles
 from render_preview import render_vector_canvas
 
@@ -31,10 +32,10 @@ OUT_ROOT = ROOT / "vectorizer" / "out"
 
 CACHE_META_NAME = "lines_cache_meta.json"
 # 缓存格式/语义版本；算法代码指纹已自动纳入 lines_cache_key，只有缓存结构变化才需递增
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 # 阶段 2 线条/多边形提取依赖的算法模块，文件内容哈希自动随代码修改失效旧缓存
 # （含入口脚本自身：图例符号提取、湖滩晕线过滤等后处理逻辑仍在 run_lines_stage.py 内）
-CACHE_CODE_FILES = ("lines.py", "graticule.py", "core.py", "frame_grid.py", "run_lines_stage.py")
+CACHE_CODE_FILES = ("lines.py", "graticule.py", "core.py", "frame_grid.py", "feature_ids.py", "run_lines_stage.py")
 
 
 def _file_digest(path: Path) -> str | None:
@@ -207,13 +208,15 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
     if cache_ok:
         try:
             ldata = json.loads(lines_cache.read_text(encoding="utf-8"))
-            tlines = [(it["kind"], shape(it["geometry"]), it["width"], it.get("region", "main")) for it in ldata]
             pdata = json.loads(polys_cache.read_text(encoding="utf-8"))
+            if not (ldata and pdata and ldata[0].get("id") and pdata[0].get("id")):
+                raise ValueError("缓存缺少稳定 id 元数据")
+            tlines = [(it["kind"], shape(it["geometry"]), it["width"], it.get("region", "main")) for it in ldata]
             polys = [{"kind": it["kind"], "color": it["color"], "poly": shape(it["geometry"]), "region": it.get("region", "main")} for it in pdata]
             stats = {"cached": True, "lines": len(tlines), "polys": len(polys)}
             print(f"[{slug}] 加载 lines/polygons 缓存（{len(tlines)}线 / {len(polys)}面）...", flush=True)
         except Exception as e:
-            print(f"[{slug}] lines/polygons 缓存损坏（{e}），重新提取...", flush=True)
+            print(f"[{slug}] lines/polygons 缓存损坏或缺元数据（{e}），重新提取...", flush=True)
             cache_ok = False
     if not cache_ok:
         # 重算前先移走旧元数据，避免中途崩溃留下一半新数据 + 旧 key 被下次误判命中
@@ -234,24 +237,30 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
         print(f"[{slug}] verified grid lines loaded: {len(verified_grid)}", flush=True)
 
         # 1. 主图区（排除所有附图/图例框内部）
+        lmeta_main: list[dict] = []
         t_main, st_main = lines_mod.extract_lines(
             bgr, inner, boxes, text_mask=text_mask, ocr_items=ocr_items, region_tag="main",
-            verified_grid=verified_grid, cfg=cfg,
+            verified_grid=verified_grid, cfg=cfg, meta_out=lmeta_main,
         )
+        pmeta_main: list[dict] = []
         p_main = lines_mod.extract_polygons(
-            bgr, inner, boxes, region_tag="main", cfg=cfg, text_mask=text_mask,
+            bgr, inner, boxes, region_tag="main", cfg=cfg, text_mask=text_mask, meta_out=pmeta_main,
         )
         # 剔除湖沼水面内的短水平晕线符号（点彩湖滩上的短青横线，不是河道）
         lake_geoms = [p["poly"] for p in p_main if p["kind"] == "lake"]
         if lake_geoms:
             from shapely.ops import unary_union as _uu
             lake_band = _uu(lake_geoms).buffer(18.0)
-            t_main = [
-                (k, ls, wd, rg) for (k, ls, wd, rg) in t_main
+            keep = [
+                i for i, (k, ls, wd, rg) in enumerate(t_main)
                 if not (k == "river" and ls.length < 70.0 and ls.intersection(lake_band).length / max(1.0, ls.length) > 0.6)
             ]
+            t_main = [t_main[i] for i in keep]
+            lmeta_main = [lmeta_main[i] for i in keep]
         tlines: list[tuple] = list(t_main)
+        tmeta: list[dict] = list(lmeta_main)
         polys: list[dict] = list(p_main)
+        pmeta: list[dict] = list(pmeta_main)
         stats_all = {"main": st_main}
 
         # 2. 附图框：内部独立矢量化（色块 + 线 + 局部海水/湖泊），排除内部经纬网
@@ -284,19 +293,23 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
                     nit["poly"] = _shift_poly_list(poly, -sx0, -sy0)
                     sub_ocr.append(nit)
             sub_inner = (3, 3, cw - 3, ch - 3)
+            it_meta: list[dict] = []
             it_t, it_st = lines_mod.extract_lines(
                 crop, sub_inner, [], text_mask=sub_tm, ocr_items=sub_ocr, region_tag="inset",
-                verified_grid=None, cfg=cfg,
+                verified_grid=None, cfg=cfg, meta_out=it_meta,
             )
+            it_pmeta: list[dict] = []
             it_p = lines_mod.extract_polygons(
-                crop, sub_inner, [], region_tag="inset", cfg=cfg, text_mask=sub_tm,
+                crop, sub_inner, [], region_tag="inset", cfg=cfg, text_mask=sub_tm, meta_out=it_pmeta,
             )
-            for k, ls, wd, rg in it_t:
+            for (k, ls, wd, rg), m in zip(it_t, it_meta):
                 ls_g = shapely.transform(ls, lambda x, y: (x + sx0, y + sy0), interleaved=False)
                 tlines.append((k, ls_g, wd, "inset"))
-            for p in it_p:
+                tmeta.append(m)
+            for p, m in zip(it_p, it_pmeta):
                 pg = shapely.transform(p["poly"], lambda x, y: (x + sx0, y + sy0), interleaved=False)
                 polys.append({"kind": p["kind"], "color": p["color"], "poly": pg, "region": "inset"})
+                pmeta.append(m)
             stats_all[f"inset_{sx0}_{sy0}"] = it_st
 
         # 3. 图例框：保留符号色块（文字由 labels-legend 全量绘制）
@@ -304,17 +317,55 @@ def run_lines_for_map(slug: str, force: bool = False) -> None:
             if b.get("boxType") == "legend":
                 sym_polys = extract_legend_symbols(bgr, b, text_mask, ocr_items=ocr_items)
                 polys.extend(sym_polys)
+                for p in sym_polys:
+                    pmeta.append({
+                        "source": "legend_symbol", "level": "low", "rules": ["legend_symbol"],
+                        "signals": {"area_px": round(float(p["poly"].area), 2), "color": p["color"], "morph_filter": None},
+                    })
                 stats_all["legend_symbols"] = len(sym_polys)
 
         # 沼泽短横本身就短（3~18px），不能按普通线最小长度 5px 截掉；仅过滤退化空线
-        tlines = [
-            (k, ls, wd, rg) for k, ls, wd, rg in tlines
+        keep_t = [
+            i for i, (k, ls, wd, rg) in enumerate(tlines)
             if not ls.is_empty and (ls.length >= 5 or (k == "swamp" and ls.length >= 1.0))
         ]
-        polys = [p for p in polys if not p["poly"].is_empty and p["poly"].area >= 20]
+        tlines = [tlines[i] for i in keep_t]
+        tmeta = [tmeta[i] for i in keep_t]
+        keep_p = [i for i, p in enumerate(polys) if not p["poly"].is_empty and p["poly"].area >= 20]
+        polys = [polys[i] for i in keep_p]
+        pmeta = [pmeta[i] for i in keep_p]
+
+        # 稳定主键、像素锚点与结构化置信度在阶段 2 生成；阶段 3 只透传，配准重跑不改 id
+        assert len(tlines) == len(tmeta) and len(polys) == len(pmeta), "并行元数据与几何数量不一致"
+        line_ids = feature_ids.assign_stable_ids(slug, [
+            {"kind": k, "payload": feature_ids.geom_payload(ls.geom_type, mapping(ls)["coordinates"])}
+            for k, ls, wd, rg in tlines
+        ])
+        poly_ids = feature_ids.assign_stable_ids(slug, [
+            {"kind": p["kind"], "payload": feature_ids.geom_payload(p["poly"].geom_type, mapping(p["poly"])["coordinates"])}
+            for p in polys
+        ])
+        lines_out = []
+        for (k, ls, wd, rg), lid, m in zip(tlines, line_ids, tmeta):
+            px_ref, px_bbox = feature_ids.line_anchor(ls)
+            lines_out.append({
+                "kind": k, "width": wd, "region": rg, "id": lid,
+                "px_ref": px_ref, "px_bbox": px_bbox,
+                "conf": feature_ids.make_confidence(m["level"], m["rules"], m["signals"]),
+                "geometry": mapping(ls),
+            })
+        polys_out = []
+        for p, pid, m in zip(polys, poly_ids, pmeta):
+            px_ref, px_bbox = feature_ids.poly_anchor(p["poly"])
+            polys_out.append({
+                "kind": p["kind"], "color": p["color"], "region": p.get("region", "main"),
+                "id": pid, "px_ref": px_ref, "px_bbox": px_bbox,
+                "conf": feature_ids.make_confidence(m["level"], m["rules"], m["signals"]),
+                "geometry": mapping(p["poly"]),
+            })
         stats = {"regions": stats_all, "totalLines": len(tlines), "totalPolys": len(polys), "elapsedSec": round(time.time() - t0, 2)}
-        _write_json_atomic(lines_cache, [{"kind": k, "width": wd, "region": rg, "geometry": mapping(ls)} for k, ls, wd, rg in tlines])
-        _write_json_atomic(polys_cache, [{"kind": p["kind"], "color": p["color"], "region": p.get("region", "main"), "geometry": mapping(p["poly"])} for p in polys])
+        _write_json_atomic(lines_cache, lines_out)
+        _write_json_atomic(polys_cache, polys_out)
         # 元数据最后落盘，避免中途失败留下“看似有效”的缓存
         _write_json_atomic(meta_cache, {"_cache_key": cache_key_new, "stats": stats})
     print(f"[{slug}] lines+polys stats: {stats}", flush=True)

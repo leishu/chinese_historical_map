@@ -1,0 +1,34 @@
+{
+  "slug": "jz_xihan",
+  "diagnosis": {
+    "river_segments_current": 354,
+    "endpoints_within_bridge_ability_unconnected": 0,
+    "unconnected_real_gaps": 155,
+    "gap_on_text_frac": 0.46,
+    "glyph_cyan_overlap_with_cyan_pigment": 0.604,
+    "cyan_text_angle_aligned_gaps": "3-4%"
+  },
+  "variants": {
+    "baseline": {
+      "crossings": 291,
+      "river_segments": 354,
+      "river_len_px": 44943.3,
+      "river_gaps": 142
+    },
+    "corridor_90px_55deg_ratio0.45": {
+      "crossings": 470,
+      "river_segments": 389,
+      "river_len_px": 59326.8,
+      "river_gaps": 153,
+      "verdict": "严重误连，放弃"
+    },
+    "corridor_55px_38deg_ratio0.65": {
+      "crossings": 324,
+      "river_segments": 362,
+      "river_len_px": 47963.0,
+      "river_gaps": 157,
+      "verdict": "仍负收益，放弃"
+    }
+  },
+  "conclusion": "满足当前桥接能力(双向≤42°、≤38px)的端点已全部连上；剩余真断口38-100px中38-46%压在沿河青字上，成因是glyph_cyan去字把字下同色河道一并挖除(原图本身即字压断河线)。桥接半径放宽无法区分『同一条河被字压断』与『相邻河段』，两组消融均致交叉暴涨而断口反升；青字朝向信号仅3-4%可用。text_corridor_enabled已关回false，core.raster_bridge保留可选参数供复现。"
+}

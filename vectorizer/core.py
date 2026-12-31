@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import math
 
 import numpy as np
 import cv2
@@ -14,6 +15,51 @@ NEIGHBORS8 = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 
 
 def disk_kernel(r: int) -> np.ndarray:
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+
+
+def directional_close(
+    mask: np.ndarray,
+    length_px: float = 9.0,
+    n_dirs: int = 12,
+    max_halfwidth: float = 3.0,
+) -> tuple[np.ndarray, int]:
+    """方向核闭运算：用每 180/n_dirs 度一个、1px 粗、长 length_px 的线核逐个 MORPH_CLOSE 后取并集。
+
+    各向同性圆核会把相邻平行河道粘成块、又把斜线抹断；方向核沿笔画补小断口，
+    保持线宽基本不变。闭运算后对新增像素做距离变换，半宽 > max_halfwidth 的区域
+    判定为「把两条平行河道并了」，回退到闭运算前的掩膜。返回 (结果掩膜, 回退像素数)。
+    """
+    src = (mask > 0).astype(np.uint8)
+    L = max(3, int(round(length_px)))
+    if L % 2 == 0:
+        L += 1
+    if not src.any() or L < 3 or n_dirs < 1:
+        return src, 0
+
+    union = np.zeros_like(src)
+    c = (L - 1) / 2.0
+    steps = max(L * 2, 16)
+    ts = np.linspace(-c, c, steps)
+    for k in range(int(n_dirs)):
+        ang = math.pi * k / float(n_dirs)
+        ca, sa = math.cos(ang), math.sin(ang)
+        kern = np.zeros((L, L), np.uint8)
+        xs = np.clip(np.round(c + ts * ca).astype(int), 0, L - 1)
+        ys = np.clip(np.round(c + ts * sa).astype(int), 0, L - 1)
+        kern[ys, xs] = 1
+        closed = cv2.morphologyEx(src * 255, cv2.MORPH_CLOSE, kern) // 255
+        union |= closed
+
+    added = (union > 0) & (src == 0)
+    rolled_back = 0
+    if added.any() and max_halfwidth > 0:
+        dt = cv2.distanceTransform(union, cv2.DIST_L2, 5)
+        bleed = added & (dt > float(max_halfwidth))
+        if bleed.any():
+            bleed = (cv2.dilate(bleed.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & added
+            rolled_back = int(bleed.sum())
+            union[bleed] = 0
+    return union, rolled_back
 
 
 def thin_mask(mask: np.ndarray) -> np.ndarray:
@@ -123,8 +169,18 @@ def raster_bridge(
     width_px: int = 3,
     bridge_over_other_lines_ok: bool = False,
     text_weight_min: float = 0.25,
+    forbid_crossing: bool = False,
+    text_corridor_mask: np.ndarray | None = None,
+    text_corridor_max_px: float = 0.0,
+    text_corridor_angle_deg: float = 55.0,
+    text_corridor_min_ratio: float = 0.45,
 ) -> tuple[np.ndarray, int]:
-    """把方向对齐且距离合适的骨架端点桥接直接画进二值图，返回新掩膜与桥接条数。"""
+    """把方向对齐且距离合适的骨架端点桥接直接画进二值图，返回新掩膜与桥接条数。
+
+    text_corridor_*：按断因分级的可选第二轮——沿河文字把线切成 40~100px 长缺口时，
+    常规 max_bridge_px 够不到；对「桥下大部分落在文字走廊内」的端点对放宽距离与角度，
+    仍受 forbid_crossing 约束，避免把放宽转成跨河错连。默认全部关闭。
+    """
     skel = thin_mask(mask)
     eps = skeleton_endpoints(skel)
     if len(eps) < 2:
@@ -132,24 +188,41 @@ def raster_bridge(
 
     h, w = mask.shape
     cos_lim = float(np.cos(np.deg2rad(max_angle_deg)))
+    corridor_on = text_corridor_mask is not None and text_corridor_max_px > max_bridge_px
+    cos_lim_corr = float(np.cos(np.deg2rad(text_corridor_angle_deg)))
+    search_px = max(max_bridge_px, text_corridor_max_px) if corridor_on else max_bridge_px
     text_dil = None
     if text_mask is not None:
         text_dil = cv2.dilate((text_mask > 0).astype(np.uint8), disk_kernel(3)) > 0
 
+    # 交叉检测用的「去端点邻域骨架」：桥接线不得撞到其它骨架（端点自身除外），防止跨河错连
+    skel_no_ep = None
+    if forbid_crossing:
+        ep_map = np.zeros((h, w), np.uint8)
+        for ey, ex, _, _ in eps:
+            iy, ix = int(round(ey)), int(round(ex))
+            if 0 <= iy < h and 0 <= ix < w:
+                ep_map[iy, ix] = 1
+        skel_no_ep = (skel > 0) & (cv2.dilate(ep_map, disk_kernel(3)) == 0)
+
     coords = np.array([[e[0], e[1]] for e in eps], dtype=float)
-    pairs = cKDTree(coords).query_pairs(max_bridge_px)
+    pairs = cKDTree(coords).query_pairs(search_px)
     cands = []
     for ia, ib in pairs:
         y1, x1, ux1, uy1 = eps[ia]
         y2, x2, ux2, uy2 = eps[ib]
         dx, dy = x2 - x1, y2 - y1
         d = float(np.hypot(dx, dy))
-        if d < 3.0:
+        if d < 3.0 or d > max_bridge_px and not corridor_on:
             continue
         nx, ny = dx / d, dy / d  # 从 ep1 指向 ep2
         # 外向切向量 u1 应指向 ep2（dot(u1, n) > cos），u2 应指向 ep1（dot(u2, -n) > cos）
         dot1, dot2 = ux1 * nx + uy1 * ny, ux2 * (-nx) + uy2 * (-ny)
-        if dot1 < cos_lim or dot2 < cos_lim:
+        is_corridor = corridor_on and d > max_bridge_px
+        if is_corridor:
+            if d > text_corridor_max_px or dot1 < cos_lim_corr or dot2 < cos_lim_corr:
+                continue
+        elif dot1 < cos_lim or dot2 < cos_lim:
             continue
         ts = np.linspace(0.15, 0.85, 9)
         xs = np.clip(np.round(x1 + dx * ts).astype(int), 0, w - 1)
@@ -158,10 +231,23 @@ def raster_bridge(
         in_paper = paper_mask[ys, xs] > 0
         ok_ratio = (in_text | in_paper).mean()
         text_ratio = float(in_text.mean())
-        if ok_ratio < 0.75 or text_ratio < text_weight_min and d > max_bridge_px * 0.45:
+        if is_corridor:
+            # 文字走廊桥：桥下大部分必须是真实文字走廊，且两端朝向仍对齐；交叉检测随后仍会拦截
+            corr_ratio = float((text_corridor_mask[ys, xs] > 0).mean())
+            if corr_ratio < text_corridor_min_ratio:
+                continue
+        elif ok_ratio < 0.75 or text_ratio < text_weight_min and d > max_bridge_px * 0.45:
             continue
-        # 桥接打分：越短、越顺直越优先，落在文字上的桥接优先
-        score = d * (1.6 - 0.6 * (dot1 + dot2)) - 8.0 * text_ratio
+        if skel_no_ep is not None:
+            p1, p2 = (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2)))
+            bx0, bx1 = max(0, min(p1[0], p2[0]) - 1), min(w, max(p1[0], p2[0]) + 2)
+            by0, by1 = max(0, min(p1[1], p2[1]) - 1), min(h, max(p1[1], p2[1]) + 2)
+            probe = np.zeros((by1 - by0, bx1 - bx0), np.uint8)
+            cv2.line(probe, (p1[0] - bx0, p1[1] - by0), (p2[0] - bx0, p2[1] - by0), 1, 1, lineType=cv2.LINE_8)
+            if np.any(probe > 0) and np.any((probe > 0) & skel_no_ep[by0:by1, bx0:bx1]):
+                continue
+        # 桥接打分：越短、越顺直越优先，落在文字上的桥接优先；文字走廊桥加惩罚让常规短桥先配对
+        score = d * (1.6 - 0.6 * (dot1 + dot2)) - 8.0 * text_ratio + (30.0 if is_corridor else 0.0)
         cands.append((score, ia, ib, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2)))))
 
     cands.sort(key=lambda c: c[0])
@@ -190,7 +276,8 @@ def glyph_ink_mask(
 ) -> np.ndarray:
     """从 OCR 框内只提取真实字墨迹像素（暗笔画 + 颜色匹配），不整块抠矩形，避免切断字缝里的线条。
 
-    kind='brown' 用于棕色线去字（匹配偏黄褐的暗笔画）；kind='cyan' 用于河流去蓝字（匹配青色暗笔画）。
+    kind='brown' 用于棕色线去字（匹配偏黄褐的暗笔画）；kind='cyan' 用于河流去蓝字（匹配青色暗笔画）；
+    kind='purple' 用于紫界去字（匹配紫色/暗笔画，避免粗 text_mask 整框把字缝里的紫界切断）。
     """
     lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
     L = lab[:, :, 0].astype(np.float32)
@@ -219,6 +306,12 @@ def glyph_ink_mask(
             sg = bgr[y0:y1, x0:x1, 1].astype(np.float32)
             sr = bgr[y0:y1, x0:x1, 2].astype(np.float32)
             col_ok = (sg - sr > 12) & (sb - sr > 8)
+        elif kind == "purple":
+            sb = bgr[y0:y1, x0:x1, 0].astype(np.float32)
+            sg = bgr[y0:y1, x0:x1, 1].astype(np.float32)
+            sr = bgr[y0:y1, x0:x1, 2].astype(np.float32)
+            # 紫色/洋红暗笔画，外加通用深色字墨迹（黑字常压断紫界）
+            col_ok = ((sb - sg > 6) & (sr - sg > 3)) | (subL < 130)
         else:
             # 棕色字或深色字边缘（LAB b 偏黄或中性偏暗）
             col_ok = (b[y0:y1, x0:x1] - a[y0:y1, x0:x1] > 4) | (L[y0:y1, x0:x1] < 130)

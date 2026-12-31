@@ -32,11 +32,18 @@ npm start                 # 或 node server.mjs
 
 「原图核对强度」滑杆：地理矢量视图下控制四角仿射叠加的扫描图透明度；像素矢量视图下控制原图与矢量的浓度对比。注意四角叠加是仿射近似，配准本身为二次多项式非线性映射，边缘可能有轻微偏差。
 
+**两个独立的 A/B 闪烁开关**（不共用状态）：
+- 「地理视图 A/B 闪烁」：原图四角仿射叠加与 MapLibre 矢量快速交替，检验配准效果；因叠加为仿射近似，边缘小偏移不一定是配准模型问题（界面已标注）。
+- 「像素视图 A/B 闪烁」：在像素矢量/并排视图交替显示原图与纯矢量 SVG，检验矢量化几何与像素坐标对齐。
+- 验收页 `vectorizer/out/benchmark_review/index.html` 另提供同语义的像素空间 A/B 闪烁开关。
+
 ## 图层与交互
 
 - 图层开关分面状、线状、文字、参考四组，与 `vectorizer/DESIGN.md` §3 的体例一一对应：`boundary-major` 紫界、`river` 古河道、`swamp` 沼泽（蓝虚线）、`river-brown` 今河流、`boundary-admin` 行政界、`coastline-modern/ancient` 今/古海岸、`labels-black/brown/cyan` 按字色分层。
-- 地名检索实时过滤 `labels.geojson`，点击结果飞到对应位置并高亮、显示属性详情。
-- 「下载」菜单提供 GeoJSON、SVG、meta.json 与核对图直链。
+- 地名检索实时过滤 `labels.geojson`，点击结果飞到对应位置并高亮、显示属性详情（稳定 id、结构化置信度、原图像素锚点与空间关联）。
+- 信息栏显示 `pipelineVersion` / `builtAt` 与 `qc_report.json` 的 report-only 质检状态（pass/warn，不阻断导出）。
+- 详情面板支持最小人工校核闭环：标记误检 / 漏检 / 名称错误 / 几何偏移 / 待确认，附备注，以稳定 `id + px_ref` 为主键保存在浏览器本地并导出 `<slug>-review_notes.json`。
+- 「下载」菜单提供 GeoJSON、SVG、meta.json、qc_report.json、relations.json 与核对图直链。
 
 ## 文件
 

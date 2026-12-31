@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>三图整体对照验收</title>
+<style>
+:root { --bg:#f7f8fa; --panel:#fff; --line:#e5e7eb; --text:#1f2937; --muted:#6b7280; --accent:#2563eb; }
+* { box-sizing:border-box; }
+body { margin:0; padding:28px 34px; background:var(--bg); color:var(--text); font:14px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+h1 { font-size:21px; margin:0 0 4px; } h2 { font-size:16px; margin:26px 0 10px; }
+.sub { color:var(--muted); font-size:12px; margin-bottom:18px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:16px; overflow-x:auto; }
+table { border-collapse:collapse; width:100%; font-size:12.5px; white-space:nowrap; }
+th,td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:left; }
+th { background:#f3f4f6; color:#374151; font-weight:600; }
+tr:last-child td { border-bottom:none; }
+.good { color:#047857; font-weight:600; } .bad { color:#b91c1c; font-weight:600; }
+.fair { color:#b45309; font-weight:600; } .flat { color:var(--muted); }
+.note { color:var(--muted); font-size:12px; margin-top:8px; }
+ul { margin:8px 0 0 20px; padding:0; } li { margin:4px 0; }
+code { background:#f3f4f6; padding:1px 5px; border-radius:4px; font-size:12px; }
+</style></head><body>
+<h1>三图整体对照验收</h1>
+<div class="sub">生成时间 2026-12-31T11:53:11+08:00 · 统一口径 <code>diag_gaps.analyze()</code>（主图 region=main）· 基线为断线治理起点</div>
+
+<div class="card">
+<h2 style="margin-top:0">当前态横向总表</h2>
+<table><thead><tr>
+<th>图幅</th><th>版本</th><th>QC / 硬问题</th><th>配准分档 / 残差(中位/最大)</th>
+<th>低置信</th><th>重跑 id 变更</th><th>文字关联</th><th>三线交叉</th>
+<th>青河 段/断口</th><th>棕河 段/断口</th><th>紫界 段/断口</th>
+</tr></thead><tbody><tr><td><b>jz_xihan</b></td><td>v6.1-metadata</td><td><span class='good'>pass</span> / 0</td><td><span class='good'>high</span> 0.69/1.91 px</td><td>9.3%</td><td>0/0</td><td>680/680</td><td><b>291</b></td><td>354 / 142</td><td>343 / 109</td><td>23 / 2</td></tr><tr><td><b>cq_chunqiu</b></td><td>v6.1-metadata</td><td><span class='bad'>warn</span> / 1</td><td><span class='fair'>fair</span> 9.36/16.88 px</td><td>18.2%</td><td>0/0</td><td>488/489</td><td><b>346</b></td><td>294 / 173</td><td>276 / 88</td><td>- / -</td></tr><tr><td><b>hb_qing</b></td><td>v6.1-metadata</td><td><span class='good'>pass</span> / 0</td><td><span class='good'>high</span> 0.61/1.78 px</td><td>9.3%</td><td>0/0</td><td>1185/1189</td><td><b>192</b></td><td>364 / 93</td><td>206 / 45</td><td>95 / 25</td></tr></tbody></table>
+<div class="note">「断口」= 双向朝向且 ≤70°、≤60px 的未连端点对（A 直断口 + B 弯曲断口），为召回侧代理；「三线交叉」= river / river-brown / boundary-major 的互交与自交总数，为误连侧代理。cq_chunqiu 的 1 项硬问题为既有的左边缘色块越界，非本轮引入。</div>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">相对断线治理起点的累积变化（负值=减少/收敛）</h2>
+<table><thead><tr><th>图幅</th><th>三线交叉</th><th>青河 river</th><th>棕河 river-brown</th><th>紫界 boundary-major</th><th>点横线 boundary-admin</th></tr></thead>
+<tbody><tr><td><b>jz_xihan</b></td><td><span class="good">-24</span></td><td><span class="good">-4</span> 段 / <span class="good">-5</span> 断口 / <span class="good">-547</span> px</td><td><span class="good">-11</span> 段 / <span class="good">-15</span> 断口 / <span class="bad">+249</span> px</td><td><span class="good">-4</span> 段 / <span class="good">-3</span> 断口 / <span class="bad">+189</span> px</td><td><span class="flat">0</span> 段 / <span class="flat">0</span> 断口 / <span class="good">-0</span> px</td></tr><tr><td><b>cq_chunqiu</b></td><td><span class="good">-89</span></td><td><span class="good">-9</span> 段 / <span class="bad">+12</span> 断口 / <span class="good">-1451</span> px</td><td><span class="good">-4</span> 段 / <span class="good">-5</span> 断口 / <span class="bad">+116</span> px</td><td>—</td><td><span class="flat">0</span> 段 / <span class="flat">0</span> 断口 / <span class="flat">0</span> px</td></tr><tr><td><b>hb_qing</b></td><td><span class="good">-9</span></td><td><span class="good">-2</span> 段 / <span class="bad">+1</span> 断口 / <span class="good">-1577</span> px</td><td><span class="flat">0</span> 段 / <span class="good">-2</span> 断口 / <span class="bad">+338</span> px</td><td><span class="good">-2</span> 段 / <span class="good">-1</span> 断口 / <span class="bad">+112</span> px</td><td><span class="good">-1</span> 段 / <span class="bad">+1</span> 断口 / <span class="bad">+117</span> px</td></tr></tbody></table>
+<div class="note">各图起点不同：jz_xihan 为交叉检测前的原始基线，hb_qing / cq_chunqiu 为交叉检测+紫界放行前的基线。段数/断口/总长同步变化反映桥接补线与被拦错连的净效果。</div>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">结论与已知边界</h2>
+<ul>
+<li>三轮断线治理（交叉检测、紫界放行底图、棕河缝合阈值、字墨迹级去字）均走 <code>profiles.yaml</code> 按图开关，三图 QC 状态与配准残差全程未变，二次配准重跑 <code>idStability</code> 全 0/0。</li>
+<li>交叉检测是交叉总数下降的主因，代价是密集河网区少量断口回退（精度↑ / 召回微降的预期权衡）；紫界放行底图让紫界断口与段数同步收敛；棕河阈值与字墨迹级去字补回字框内被误挖的短划，<code>boundary-admin</code> 分类保持稳定。</li>
+<li>已知边界保留：<code>cq_chunqiu</code> 配准为 fair（残差 9.36px）且 1 项左边缘色块越界；政区面化、逐条真实线宽、长城/山脉图层、308 张批处理编排均未纳入本轮。</li>
+</ul>
+</div>
+</body></html>

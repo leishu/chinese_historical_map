@@ -41,7 +41,8 @@ ALLOWED_TOP_KEYS = {
 # 各分支允许出现的键（拼错即报错）
 ALLOWED_SECTION_KEYS: dict[str, set[str]] = {
     "ink_color": {"L_percentile", "L_abs_cap", "cyan_da_le", "cyan_db_lt", "black_db_lt"},
-    "purple_core": {"bl_minus_g_gt", "r_minus_g_gt", "b_lab_lt", "L_lt", "cyan_suppress_px_scale"},
+    "purple_core": {"bl_minus_g_gt", "r_minus_g_gt", "b_lab_lt", "L_lt", "cyan_suppress_px_scale",
+                    "pb_bridge_allow_color", "pb_bridge_forbid_crossing", "pb_bridge_glyph_text"},
     "sea": {"b_minus_r_gt", "b_ge_g_plus", "g_minus_r_gt", "min_area_large", "min_area_frac_large",
             "min_area_small", "min_area_frac_small", "frame_dist_px"},
     "lake": {"b_minus_r_gt", "g_minus_r_gt", "b_minus_g_gt", "b_gt", "min_area", "min_area_inset",
@@ -57,11 +58,14 @@ ALLOWED_SECTION_KEYS: dict[str, set[str]] = {
                    "low_h_lo", "low_h_hi", "low_g_minus_r_gt", "low_b_minus_r_gt",
                    "low_s_gt", "low_L_lt", "hyst_grow_px", "hyst_max_thin_px",
                    "bridge_px_scale", "bridge_angle_deg", "stitch_px_scale", "stitch_angle_deg",
-                   "bridge_over_any", "min_len_scale"},
+                   "bridge_over_any", "min_len_scale",
+                   "dclose_enabled", "dclose_length_px_scale", "dclose_n_dirs",
+                   "dclose_max_halfwidth", "bridge_forbid_crossing", "text_corridor_enabled",
+                   "text_corridor_max_px_scale", "text_corridor_angle_deg", "text_corridor_min_ratio"},
     "river_brown": {"b_minus_a_gt", "L_lt", "L_gt", "s_gt",
                     "low_b_minus_a_gt", "low_L_lt", "low_L_gt", "low_s_gt", "hyst_grow_px", "hyst_max_thin_px",
                     "prestitch_px_scale", "prestitch_turn_deg", "stitch_px_scale", "stitch_turn_deg",
-                    "dash_min_runs", "min_len_scale"},
+                    "dash_min_runs", "min_len_scale", "brown_glyph_dark_text"},
     "swamp": {"min_dash_w", "max_dash_w_scale", "max_dash_h_scale", "min_dash_area",
               "min_fill", "h_lo", "h_hi", "s_gt", "g_minus_b_gt", "g_minus_r_gt",
               "b_minus_r_gt", "g_gt", "g_lt", "cluster_radius_scale",
@@ -89,6 +93,7 @@ _POSITIVE_KEYS = {
     "band_px", "verified_band_scale", "guard_span_px",
     "bridge_px_scale", "stitch_px_scale", "prestitch_px_scale", "hyst_max_thin_px",
     "min_len_scale", "dash_min_runs", "span_thresh_scale",
+    "dclose_length_px_scale", "dclose_n_dirs", "dclose_max_halfwidth",
     "medianAbsMax", "maxAbsMax",
     "tan_pixel_min_area", "tan_fill_hole", "tan_erode_min_px", "tan_brown_exclude_scale",
     "min_dash_w", "max_dash_w_scale", "max_dash_h_scale", "min_dash_area",
@@ -97,7 +102,9 @@ _POSITIVE_KEYS = {
 }
 _NONNEG_KEYS = {"hyst_grow_px", "frame_dist_px", "cyan_suppress_px_scale", "gap_tol_px", "pad_px", "remove_dilate_px"}
 _SCALAR_SECTIONS = set(ALLOWED_SECTION_KEYS) - {"features", "georef_quality_tiers"}
-_BOOL_SCALAR_KEYS = {"bridge_over_any"}
+_BOOL_SCALAR_KEYS = {"bridge_over_any", "dclose_enabled", "bridge_forbid_crossing",
+                     "pb_bridge_allow_color", "pb_bridge_forbid_crossing", "pb_bridge_glyph_text",
+                     "brown_glyph_dark_text", "text_corridor_enabled"}
 
 
 def _is_number(v: Any) -> bool:

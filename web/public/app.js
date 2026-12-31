@@ -52,7 +52,26 @@ const state = {
   transform: { scale: 1, tx: 0, ty: 0 },
   panZoom: null,
   raf: 0,
+  qc: null,
+  relations: null,
+  geoBlink: false,
+  pxBlink: false,
+  blinkPhase: false,
+  blinkTimer: null,
+  reviewNotes: [],
+  reviewTag: null,
+  relationsMap: new Map(),
 };
+
+const REVIEW_KEY = 'chmap_review_notes_v1';
+function loadAllReviewNotes() {
+  try { return JSON.parse(localStorage.getItem(REVIEW_KEY) || '{}'); } catch { return {}; }
+}
+function persistReviewNotes() {
+  const all = loadAllReviewNotes();
+  all[state.slug] = state.reviewNotes;
+  try { localStorage.setItem(REVIEW_KEY, JSON.stringify(all)); } catch {}
+}
 
 const dataUrl = (slug, file) => `/data/${slug}/${file}`;
 
@@ -110,12 +129,18 @@ function renderInfo() {
   const q = m.georefQuality || (m.georefOk ? 'good' : 'fail');
   const qClass = q === 'fail' ? 'warn' : q === 'fair' ? 'fair' : '';
   const qLabel = m.georefQualityLabel || (m.georefOk ? '通过' : '未通过');
+  const qc = state.qc;
+  const qcLine = qc
+    ? `质检：<span class="badge ${qc.status === 'warn' ? 'warn' : ''}" title="report-only，硬性问题 ${qc.hardIssueCount} 项；不阻断导出">${escapeHtml(qc.status)}</span> · 低置信 <b>${Math.round((qc.observations?.low_confidence_rate || 0) * 100)}%</b>${qc.hardIssueCount ? ` · 硬问题 <b>${qc.hardIssueCount}</b>` : ''}<br>`
+    : '质检：<span class="badge">未生成</span><br>';
   $('#mapInfo').innerHTML = `
     <div class="info-title">${escapeHtml(m.title)}</div>
     <div class="info-meta">
       原图：<b>${escapeHtml(m.sourceImage)}</b> · ${m.pixelSize ? m.pixelSize.join(' × ') : '?'} px<br>
       配准：<span class="badge ${qClass}" title="按边框位置残差分档（阈值见 vectorizer/profiles.yaml 的 georef_quality_tiers），fair 为勉强通过需复核">${escapeHtml(qLabel)}</span>
       ${g.method ? escapeHtml(g.method) : ''} · 边界残差中位 <b>${res.medianAbs ?? '-'}</b> / 最大 <b>${res.maxAbs ?? '-'}</b> px<br>
+      ${qcLine}
+      版本：<b>${escapeHtml(m.pipelineVersion || '-')}</b> · ${escapeHtml((m.builtAt || '').replace('T', ' ').slice(0, 19))}<br>
       经纬度范围：${m.boundsWgs84 ? m.boundsWgs84.map((v) => v.toFixed(2)).join(', ') : '-'}
     </div>
     <div class="stat-grid">
@@ -165,6 +190,8 @@ function renderDownloads() {
     ['graticule.geojson', '经纬网 GeoJSON'],
     ['vector_pixel.svg', '完整像素矢量 SVG'],
     ['meta.json', '配准元数据'],
+    ...(state.qc ? [['qc_report.json', 'QC 报告']] : []),
+    ...(state.relations ? [['relations.json', '文字-要素关联']] : []),
     ['original_preview.jpg', '原图预览'],
     ['georef_check.jpg', '配准核查图'],
   ];
@@ -302,7 +329,8 @@ function applyLayerVisibility() {
       }
     }
     if (state.map.getLayer('orig-image')) {
-      state.map.setPaintProperty('orig-image', 'raster-opacity', state.origStrength / 100);
+      const op = state.geoBlink ? (state.blinkPhase ? 1 : 0) : state.origStrength / 100;
+      state.map.setPaintProperty('orig-image', 'raster-opacity', op);
     }
   }
   syncSvgVisibility();
@@ -331,7 +359,9 @@ function drawLabels() {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
-  ctx.globalAlpha = Math.max(0, 1 - state.origStrength / 100);
+  ctx.globalAlpha = state.geoBlink
+    ? (state.blinkPhase ? 0 : 1)
+    : Math.max(0, 1 - state.origStrength / 100);
   if (ctx.globalAlpha <= 0.01) return;
 
   const zoom = map.getZoom();
@@ -392,10 +422,74 @@ function onMapClick(e) {
 
 function showFeatureDetail(feature, lngLat) {
   const p = feature.properties || {};
-  const rows = Object.entries(p).filter(([k]) => k !== 'text').map(([k, v]) => [k, typeof v === 'number' ? Number(v.toFixed(5)) : v]);
-  const title = p.text || p.word || p.kind || '矢量要素';
-  if (lngLat) rows.unshift(['点击位置', `${lngLat.lng.toFixed(4)}°E, ${lngLat.lat.toFixed(4)}°N`]);
-  showDetail(title, rows, [{ act: 'locate', label: '定位' }, { act: 'close', label: '关闭' }]);
+  const cf = p.confidence;
+  const rows = [
+    ['稳定 id', p.id || '-'],
+    ['类型', p.kind || '-'],
+  ];
+  if (p.text) rows.push(['注记', p.text]);
+  if (cf) rows.push(['置信度', `${cf.level} · ${(cf.rules || []).join(', ')}`]);
+  if (p.px_ref) rows.push(['原图锚点', `(${p.px_ref[0]}, ${p.px_ref[1]}) px`]);
+  if (p.score !== undefined) rows.push(['OCR 分值', Number(p.score).toFixed(3)]);
+  const rel = state.relationsMap.get(p.id);
+  if (rel) rows.push(['空间关联', `${rel.target_kind} · ${rel.distance_px_approx}px · ${rel.link_confidence}`]);
+  if (lngLat) rows.push(['点击位置', `${lngLat.lng.toFixed(4)}°E, ${lngLat.lat.toFixed(4)}°N`]);
+  showDetail(p.text || p.word || p.kind || '矢量要素', rows, [{ act: 'locate', label: '定位' }, { act: 'close', label: '关闭' }]);
+  appendReviewBox(p, lngLat);
+}
+
+/* 最小人工校核闭环：标记误检/漏检/名称错误/几何偏移/待确认，
+   以稳定 id + px_ref 为主键，记录保存在浏览器 localStorage 并可导出 JSON。 */
+const REVIEW_TAGS = ['误检', '漏检', '名称错误', '几何偏移', '待确认'];
+function appendReviewBox(p, lngLat) {
+  const body = $('#detailBody');
+  const box = document.createElement('div');
+  box.className = 'review-box';
+  box.innerHTML = `
+    <h3>人工校核</h3>
+    <div class="review-tags">
+      ${REVIEW_TAGS.map((t) => `<button data-tag="${t}" class="${state.reviewTag === t ? 'active' : ''}">${t}</button>`).join('')}
+    </div>
+    <input class="review-note-input" id="reviewNoteInput" placeholder="备注（可选）">
+    <div class="review-actions">
+      <button id="saveReviewBtn" class="primary">记录校核</button>
+      <button id="exportReviewBtn">导出 review notes</button>
+    </div>
+    <div class="review-count" id="reviewCount">当前图幅已记录 ${state.reviewNotes.length} 条</div>`;
+  body.appendChild(box);
+  box.querySelectorAll('button[data-tag]').forEach((btn) => btn.addEventListener('click', () => {
+    state.reviewTag = btn.dataset.tag;
+    box.querySelectorAll('button[data-tag]').forEach((b) => b.classList.toggle('active', b === btn));
+  }));
+  $('#saveReviewBtn').addEventListener('click', () => {
+    const tag = state.reviewTag || '待确认';
+    const note = ($('#reviewNoteInput')?.value || '').trim();
+    state.reviewNotes.push({
+      slug: state.slug,
+      id: p.id || null,
+      px_ref: p.px_ref || null,
+      kind: p.kind || null,
+      text: p.text || null,
+      tag,
+      note,
+      coord: lngLat ? [Number(lngLat.lng.toFixed(5)), Number(lngLat.lat.toFixed(5))] : null,
+      at: new Date().toISOString(),
+    });
+    persistReviewNotes();
+    $('#reviewCount').textContent = `当前图幅已记录 ${state.reviewNotes.length} 条`;
+    $('#reviewNoteInput').value = '';
+    setStatus(`已记录校核：${tag}（本图累计 ${state.reviewNotes.length} 条）`);
+  });
+  $('#exportReviewBtn').addEventListener('click', () => {
+    const payload = { slug: state.slug, exportedAt: new Date().toISOString(), notes: state.reviewNotes };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${state.slug}-review_notes.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
 }
 
 /* ---------- 像素矢量 SVG / 并排 / 图片视图 ---------- */
@@ -533,12 +627,49 @@ function showImageView(file) {
 function updateOrigStrength() {
   const v = state.origStrength / 100;
   $('#origOpacityVal').textContent = `${state.origStrength}%`;
-  if (state.map?.getLayer('orig-image')) {
+  if (state.map?.getLayer('orig-image') && !state.geoBlink) {
     state.map.setPaintProperty('orig-image', 'raster-opacity', v);
   }
   const svgEl = $('#svgInner svg');
-  if (svgEl) svgEl.style.opacity = String(Math.max(0.05, 1 - v));
+  if (svgEl && !state.pxBlink) svgEl.style.opacity = String(Math.max(0.05, 1 - v));
   scheduleLabelDraw();
+}
+
+/* 两个空间各自独立的 A/B 闪烁开关（不共用状态）：
+   地理空间 = 原图四角仿射叠加 vs MapLibre 矢量；像素空间 = 原图 vs 纯矢量 SVG。 */
+function applyBlink() {
+  if (state.map?.getLayer('orig-image')) {
+    state.map.setPaintProperty('orig-image', 'raster-opacity', state.geoBlink ? (state.blinkPhase ? 1 : 0) : state.origStrength / 100);
+  }
+  const svgEl = $('#svgInner svg');
+  const baseImg = $('#svgInner > img.svg-base');
+  if (state.pxBlink && svgEl) {
+    if (baseImg) baseImg.style.opacity = '1';
+    svgEl.style.opacity = state.blinkPhase ? '0' : '1';
+  }
+  const sideSvg = $('#sideRight svg');
+  if (state.pxBlink && sideSvg && state.mode === 'side') {
+    sideSvg.style.opacity = state.blinkPhase ? '0' : '1';
+  }
+  const badge = $('#blinkBadge');
+  const active = (state.geoBlink && state.mode === 'geo') || (state.pxBlink && (state.mode === 'svg' || state.mode === 'side'));
+  badge.hidden = !active;
+  if (active) badge.textContent = state.blinkPhase ? 'A · 原图扫描件（仿射叠加）' : 'B · 矢量图层';
+  scheduleLabelDraw();
+}
+
+function syncBlinkTimer() {
+  if ((state.geoBlink || state.pxBlink) && !state.blinkTimer) {
+    state.blinkTimer = setInterval(() => {
+      state.blinkPhase = !state.blinkPhase;
+      applyBlink();
+    }, 650);
+  } else if (!state.geoBlink && !state.pxBlink && state.blinkTimer) {
+    clearInterval(state.blinkTimer);
+    state.blinkTimer = null;
+    state.blinkPhase = false;
+  }
+  applyBlink();
 }
 
 function setMode(mode) {
@@ -564,6 +695,7 @@ function setMode(mode) {
       $('#imgView').hidden = false;
       showImageView('original_preview.jpg');
     }
+    applyBlink();
     const warn = mode === 'geo' && state.geoWarning ? ` · ${state.geoWarning}` : '';
     setStatus(`${state.meta.title} · ${({ geo: '地理矢量', svg: '像素矢量', side: '并排对比', georef: '配准核查', original: '原图' })[mode]}${warn}`);
   };
@@ -599,6 +731,11 @@ async function loadMap(slug) {
   if (!meta) return;
   state.slug = slug;
   state.meta = meta;
+  state.qc = await fetchJson(dataUrl(slug, 'qc_report.json')).catch(() => null);
+  const relDoc = await fetchJson(dataUrl(slug, 'relations.json')).catch(() => null);
+  state.relations = relDoc;
+  state.relationsMap = new Map((relDoc?.links || []).map((l) => [l.label_id, l]));
+  state.reviewNotes = loadAllReviewNotes()[slug] || [];
   state.highlighted = null;
   $('#detailPanel').hidden = true;
   $('#searchInput').value = '';
@@ -633,6 +770,16 @@ async function main() {
   $('#origOpacity').addEventListener('input', (e) => {
     state.origStrength = Number(e.target.value);
     updateOrigStrength();
+  });
+  $('#geoBlink').addEventListener('change', (e) => {
+    state.geoBlink = e.target.checked;
+    if (state.geoBlink) setMode('geo');
+    syncBlinkTimer();
+  });
+  $('#pxBlink').addEventListener('change', (e) => {
+    state.pxBlink = e.target.checked;
+    if (state.pxBlink && state.mode !== 'svg' && state.mode !== 'side') setMode('svg');
+    syncBlinkTimer();
   });
   $('#searchInput').addEventListener('input', (e) => renderSearch(e.target.value));
 

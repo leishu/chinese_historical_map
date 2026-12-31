@@ -1,0 +1,631 @@
+{
+  "generatedAt": "2026-12-31T11:53:11+08:00",
+  "slugs": {
+    "jz_xihan": {
+      "current": {
+        "_crossings_all_lines": 291,
+        "kinds": {
+          "river": {
+            "segments": 354,
+            "total_len_px": 44943.3,
+            "short_lt50": 94,
+            "short_lt30": 10,
+            "endpoints": 708,
+            "A_straight_gap": 0,
+            "B_curved_gap": 142,
+            "gap_candidates_AB": 142,
+            "D_junction": 948
+          },
+          "river-brown": {
+            "segments": 343,
+            "total_len_px": 44691.3,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 686,
+            "A_straight_gap": 11,
+            "B_curved_gap": 98,
+            "gap_candidates_AB": 109,
+            "D_junction": 299
+          },
+          "boundary-major": {
+            "segments": 23,
+            "total_len_px": 20299.8,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 46,
+            "A_straight_gap": 0,
+            "B_curved_gap": 2,
+            "gap_candidates_AB": 2,
+            "D_junction": 11
+          },
+          "boundary-admin": {
+            "segments": 27,
+            "total_len_px": 5071.5,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 0,
+            "B_curved_gap": 1,
+            "gap_candidates_AB": 1,
+            "D_junction": 2
+          },
+          "swamp": {
+            "segments": 188,
+            "total_len_px": 1216.5,
+            "short_lt50": 188,
+            "short_lt30": 188,
+            "endpoints": 376,
+            "A_straight_gap": 492,
+            "B_curved_gap": 1045,
+            "gap_candidates_AB": 1537,
+            "D_junction": 7267
+          }
+        }
+      },
+      "origin": {
+        "_crossings_all_lines": 315,
+        "kinds": {
+          "river": {
+            "segments": 358,
+            "total_len_px": 45490.5,
+            "short_lt50": 95,
+            "short_lt30": 10,
+            "endpoints": 716,
+            "A_straight_gap": 0,
+            "B_curved_gap": 147,
+            "gap_candidates_AB": 147,
+            "D_junction": 989
+          },
+          "river-brown": {
+            "segments": 354,
+            "total_len_px": 44442.4,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 708,
+            "A_straight_gap": 22,
+            "B_curved_gap": 102,
+            "gap_candidates_AB": 124,
+            "D_junction": 312
+          },
+          "boundary-major": {
+            "segments": 27,
+            "total_len_px": 20110.9,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 2,
+            "B_curved_gap": 3,
+            "gap_candidates_AB": 5,
+            "D_junction": 14
+          },
+          "boundary-admin": {
+            "segments": 27,
+            "total_len_px": 5071.7,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 0,
+            "B_curved_gap": 1,
+            "gap_candidates_AB": 1,
+            "D_junction": 2
+          },
+          "swamp": {
+            "segments": 189,
+            "total_len_px": 1221.5,
+            "short_lt50": 189,
+            "short_lt30": 189,
+            "endpoints": 378,
+            "A_straight_gap": 492,
+            "B_curved_gap": 1047,
+            "gap_candidates_AB": 1539,
+            "D_junction": 7290
+          }
+        }
+      },
+      "meta": {
+        "pipelineVersion": "v6.1-metadata",
+        "builtAt": "2026-12-31T11:52:52+08:00",
+        "georefQuality": "high",
+        "georefQualityLabel": "高精度",
+        "borderPosResidualPx": {
+          "top": [
+            -0.89,
+            0.81,
+            0.78,
+            0.68,
+            -0.02,
+            -0.99
+          ],
+          "bottom": [
+            0.46,
+            -0.01,
+            -0.87,
+            1.46,
+            -1.7,
+            -0.34,
+            0.42,
+            -0.69
+          ],
+          "left": [
+            0.42,
+            -0.32,
+            0.41
+          ],
+          "right": [
+            0.4,
+            -0.78,
+            1.03,
+            -1.16,
+            1.91,
+            -0.12,
+            0.41,
+            -0.12,
+            0.57,
+            -1.24,
+            0.85
+          ],
+          "medianAbs": 0.69,
+          "maxAbs": 1.91
+        },
+        "counts": {
+          "labels": 735,
+          "labelsMainVisible": 680,
+          "labelsMainKept": 677,
+          "labelsInsetLegend": 55,
+          "labelsByColorClass": {
+            "black": 370,
+            "brown": 314,
+            "cyan": 51
+          },
+          "lines": 935,
+          "polygons": 137,
+          "lineKinds": {
+            "boundary-admin": 27,
+            "boundary-major": 23,
+            "river": 354,
+            "river-brown": 343,
+            "swamp": 188
+          },
+          "polyKinds": {
+            "lake": 86,
+            "land-primary": 9,
+            "land-secondary": 38,
+            "water": 4
+          }
+        }
+      },
+      "qc": {
+        "status": "pass",
+        "hardIssueCount": 0,
+        "lowConfidenceRate": 0.093,
+        "idStability": {
+          "previous_count": 1752,
+          "current_count": 1752,
+          "added": 0,
+          "removed": 0,
+          "retained": 1752,
+          "note": "id 变化可能来自配准重跑（不应变化）或阶段 2 提取算法调整（预期变化）"
+        }
+      },
+      "relations": {
+        "stats": {
+          "labels": 680,
+          "linked": 680,
+          "unlinked": 0,
+          "linkedByColorClass": {
+            "black": 332,
+            "brown": 301,
+            "cyan": 47
+          },
+          "lowConfidence": 12
+        }
+      }
+    },
+    "cq_chunqiu": {
+      "current": {
+        "_crossings_all_lines": 346,
+        "kinds": {
+          "river": {
+            "segments": 294,
+            "total_len_px": 37647.1,
+            "short_lt50": 81,
+            "short_lt30": 15,
+            "endpoints": 588,
+            "A_straight_gap": 0,
+            "B_curved_gap": 173,
+            "gap_candidates_AB": 173,
+            "D_junction": 1123
+          },
+          "river-brown": {
+            "segments": 276,
+            "total_len_px": 47672.9,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 552,
+            "A_straight_gap": 10,
+            "B_curved_gap": 78,
+            "gap_candidates_AB": 88,
+            "D_junction": 363
+          },
+          "boundary-admin": {
+            "segments": 21,
+            "total_len_px": 6705.2,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 42,
+            "A_straight_gap": 0,
+            "B_curved_gap": 0,
+            "gap_candidates_AB": 0,
+            "D_junction": 4
+          },
+          "coastline-modern": {
+            "segments": 1,
+            "total_len_px": 9486.6,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 2,
+            "A_straight_gap": 0,
+            "B_curved_gap": 0,
+            "gap_candidates_AB": 0,
+            "D_junction": 0
+          },
+          "coastline-ancient": {
+            "segments": 9,
+            "total_len_px": 2171.9,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 18,
+            "A_straight_gap": 0,
+            "B_curved_gap": 0,
+            "gap_candidates_AB": 0,
+            "D_junction": 1
+          }
+        }
+      },
+      "origin": {
+        "_crossings_all_lines": 435,
+        "kinds": {
+          "river": {
+            "segments": 303,
+            "total_len_px": 39098.4,
+            "short_lt50": 75,
+            "short_lt30": 12,
+            "endpoints": 606,
+            "A_straight_gap": 1,
+            "B_curved_gap": 160,
+            "gap_candidates_AB": 161,
+            "D_junction": 1260
+          },
+          "river-brown": {
+            "segments": 280,
+            "total_len_px": 47557.0,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 560,
+            "A_straight_gap": 14,
+            "B_curved_gap": 79,
+            "gap_candidates_AB": 93,
+            "D_junction": 375
+          },
+          "boundary-admin": {
+            "segments": 21,
+            "total_len_px": 6705.2,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 42,
+            "A_straight_gap": 0,
+            "B_curved_gap": 0,
+            "gap_candidates_AB": 0,
+            "D_junction": 4
+          },
+          "coastline-modern": {
+            "segments": 1,
+            "total_len_px": 9486.6,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 2,
+            "A_straight_gap": 0,
+            "B_curved_gap": 0,
+            "gap_candidates_AB": 0,
+            "D_junction": 0
+          },
+          "coastline-ancient": {
+            "segments": 15,
+            "total_len_px": 3595.0,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 30,
+            "A_straight_gap": 0,
+            "B_curved_gap": 0,
+            "gap_candidates_AB": 0,
+            "D_junction": 4
+          }
+        }
+      },
+      "meta": {
+        "pipelineVersion": "v6.1-metadata",
+        "builtAt": "2026-12-31T11:37:53+08:00",
+        "georefQuality": "fair",
+        "georefQualityLabel": "勉强通过（需复核）",
+        "borderPosResidualPx": {
+          "top": [
+            11.91,
+            -14.85,
+            -16.88,
+            1.19,
+            9.3,
+            15.36,
+            9.41,
+            -15.35
+          ],
+          "bottom": [
+            -11.02,
+            4.84,
+            7.72
+          ],
+          "left": [
+            -4.48,
+            9.92,
+            -4.44
+          ],
+          "right": [
+            0.79,
+            6.37,
+            -11.49,
+            4.09
+          ],
+          "medianAbs": 9.36,
+          "maxAbs": 16.88
+        },
+        "counts": {
+          "labels": 568,
+          "labelsMainVisible": 489,
+          "labelsMainKept": 484,
+          "labelsInsetLegend": 79,
+          "labelsByColorClass": {
+            "black": 291,
+            "brown": 251,
+            "cyan": 26
+          },
+          "lines": 601,
+          "polygons": 36,
+          "lineKinds": {
+            "boundary-admin": 21,
+            "coastline-ancient": 9,
+            "coastline-modern": 1,
+            "river": 294,
+            "river-brown": 276
+          },
+          "polyKinds": {
+            "lake": 19,
+            "land-primary": 4,
+            "land-secondary": 9,
+            "water": 4
+          }
+        }
+      },
+      "qc": {
+        "status": "warn",
+        "hardIssueCount": 1,
+        "lowConfidenceRate": 0.1821,
+        "idStability": {
+          "previous_count": 1126,
+          "current_count": 1126,
+          "added": 0,
+          "removed": 0,
+          "retained": 1126,
+          "note": "id 变化可能来自配准重跑（不应变化）或阶段 2 提取算法调整（预期变化）"
+        }
+      },
+      "relations": {
+        "stats": {
+          "labels": 489,
+          "linked": 488,
+          "unlinked": 1,
+          "linkedByColorClass": {
+            "black": 228,
+            "brown": 234,
+            "cyan": 26
+          },
+          "lowConfidence": 8
+        }
+      }
+    },
+    "hb_qing": {
+      "current": {
+        "_crossings_all_lines": 192,
+        "kinds": {
+          "river": {
+            "segments": 364,
+            "total_len_px": 49021.2,
+            "short_lt50": 64,
+            "short_lt30": 11,
+            "endpoints": 728,
+            "A_straight_gap": 0,
+            "B_curved_gap": 93,
+            "gap_candidates_AB": 93,
+            "D_junction": 442
+          },
+          "river-brown": {
+            "segments": 206,
+            "total_len_px": 21260.6,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 412,
+            "A_straight_gap": 2,
+            "B_curved_gap": 43,
+            "gap_candidates_AB": 45,
+            "D_junction": 198
+          },
+          "boundary-major": {
+            "segments": 95,
+            "total_len_px": 22934.6,
+            "short_lt50": 11,
+            "short_lt30": 0,
+            "endpoints": 190,
+            "A_straight_gap": 1,
+            "B_curved_gap": 24,
+            "gap_candidates_AB": 25,
+            "D_junction": 124
+          },
+          "boundary-admin": {
+            "segments": 53,
+            "total_len_px": 7074.4,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 106,
+            "A_straight_gap": 0,
+            "B_curved_gap": 6,
+            "gap_candidates_AB": 6,
+            "D_junction": 6
+          }
+        }
+      },
+      "origin": {
+        "_crossings_all_lines": 201,
+        "kinds": {
+          "river": {
+            "segments": 366,
+            "total_len_px": 50598.1,
+            "short_lt50": 60,
+            "short_lt30": 10,
+            "endpoints": 732,
+            "A_straight_gap": 0,
+            "B_curved_gap": 92,
+            "gap_candidates_AB": 92,
+            "D_junction": 436
+          },
+          "river-brown": {
+            "segments": 206,
+            "total_len_px": 20922.3,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 412,
+            "A_straight_gap": 3,
+            "B_curved_gap": 44,
+            "gap_candidates_AB": 47,
+            "D_junction": 205
+          },
+          "boundary-major": {
+            "segments": 97,
+            "total_len_px": 22822.2,
+            "short_lt50": 12,
+            "short_lt30": 0,
+            "endpoints": 194,
+            "A_straight_gap": 1,
+            "B_curved_gap": 25,
+            "gap_candidates_AB": 26,
+            "D_junction": 127
+          },
+          "boundary-admin": {
+            "segments": 54,
+            "total_len_px": 6957.3,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 108,
+            "A_straight_gap": 0,
+            "B_curved_gap": 5,
+            "gap_candidates_AB": 5,
+            "D_junction": 6
+          }
+        }
+      },
+      "meta": {
+        "pipelineVersion": "v6.1-metadata",
+        "builtAt": "2026-12-31T11:37:40+08:00",
+        "georefQuality": "high",
+        "georefQualityLabel": "高精度",
+        "borderPosResidualPx": {
+          "top": [
+            -0.63,
+            0.76,
+            -0.29,
+            0.6,
+            -0.55,
+            -0.76,
+            0.59,
+            -0.72,
+            -0.03
+          ],
+          "bottom": [
+            1.1,
+            -0.77,
+            0.62,
+            0.35,
+            1.78,
+            0.61,
+            -0.16,
+            -0.73
+          ],
+          "left": [
+            0.03,
+            0.75,
+            -0.51,
+            0.97,
+            -0.46
+          ],
+          "right": [
+            0.13,
+            1.35,
+            -1.41,
+            0.47,
+            0.34
+          ],
+          "medianAbs": 0.61,
+          "maxAbs": 1.78
+        },
+        "counts": {
+          "labels": 1189,
+          "labelsMainVisible": 1189,
+          "labelsMainKept": 1182,
+          "labelsInsetLegend": 0,
+          "labelsByColorClass": {
+            "black": 837,
+            "brown": 339,
+            "cyan": 13
+          },
+          "lines": 718,
+          "polygons": 229,
+          "lineKinds": {
+            "boundary-admin": 53,
+            "boundary-major": 95,
+            "river": 364,
+            "river-brown": 206
+          },
+          "polyKinds": {
+            "lake": 165,
+            "land-primary": 11,
+            "land-secondary": 46,
+            "water": 7
+          }
+        }
+      },
+      "qc": {
+        "status": "pass",
+        "hardIssueCount": 0,
+        "lowConfidenceRate": 0.0927,
+        "idStability": {
+          "previous_count": 2136,
+          "current_count": 2136,
+          "added": 0,
+          "removed": 0,
+          "retained": 2136,
+          "note": "id 变化可能来自配准重跑（不应变化）或阶段 2 提取算法调整（预期变化）"
+        }
+      },
+      "relations": {
+        "stats": {
+          "labels": 1189,
+          "linked": 1185,
+          "unlinked": 4,
+          "linkedByColorClass": {
+            "black": 837,
+            "brown": 335,
+            "cyan": 13
+          },
+          "lowConfidence": 18
+        }
+      }
+    }
+  }
+}

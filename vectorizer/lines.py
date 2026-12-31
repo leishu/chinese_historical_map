@@ -30,6 +30,55 @@ def unpack_tline(t):
     return t[0], t[1], t[2], "main"
 
 
+def _sample_line_points(ls, step: float = 2.0) -> np.ndarray:
+    """沿折线按固定步长采样，返回 (N, 2) 的整数像素坐标。"""
+    ds = np.arange(0, max(ls.length, 0.0), step)
+    pts = np.array([ls.interpolate(float(d)).coords[0] for d in ds], dtype=np.float64)
+    return np.round(pts).astype(int)
+
+
+def _mask_coverage(ls, mask: np.ndarray, h: int, w: int, step: float = 2.0) -> float | None:
+    if mask is None or not mask.any():
+        return None
+    pts = _sample_line_points(ls, step)
+    if len(pts) == 0:
+        return None
+    xi = np.clip(pts[:, 0], 0, w - 1)
+    yi = np.clip(pts[:, 1], 0, h - 1)
+    return float((mask[yi, xi] > 0).mean())
+
+
+def _dist_median(ls, dist: np.ndarray | None, h: int, w: int, step: float = 2.0) -> float | None:
+    if dist is None:
+        return None
+    pts = _sample_line_points(ls, step)
+    if len(pts) == 0:
+        return None
+    xi = np.clip(pts[:, 0], 0, w - 1)
+    yi = np.clip(pts[:, 1], 0, h - 1)
+    return float(np.median(dist[yi, xi]))
+
+
+def _brown_signals(ls, dist, dist_core, span_of, near_lab, span_thresh: float, h: int, w: int) -> dict:
+    """在最终导出折线上重算棕线判别信号，保证与导出几何一一对应。"""
+    pt = _sample_line_points(ls, 2.0)
+    if len(pt) == 0:
+        return {"small_frac": None, "far_frac": None, "n_runs": None}
+    xi = np.clip(pt[:, 0], 0, w - 1)
+    yi = np.clip(pt[:, 1], 0, h - 1)
+    near_ok = dist[yi, xi] <= 3.5
+    spans = span_of[near_lab[yi, xi]]
+    small_frac = float(((spans <= span_thresh) & near_ok).sum() / max(1, near_ok.sum()))
+    far_frac = float((~near_ok).mean())
+    on_strict = dist_core[yi, xi] <= 1.2
+    n_runs = int(np.sum((~on_strict[:-1]) & on_strict[1:])) + int(on_strict[0]) if len(on_strict) > 1 else int(on_strict.sum())
+    return {
+        "small_frac": round(small_frac, 3),
+        "far_frac": round(far_frac, 3),
+        "n_runs": n_runs,
+    }
+
+
 def _bgr_hex(bgr: np.ndarray) -> str:
     b, g, r = [int(round(float(v))) for v in bgr]
     return f"#{r:02x}{g:02x}{b:02x}"
@@ -456,6 +505,7 @@ def extract_lines(
     region_tag: str = "main",
     verified_grid: list | None = None,
     cfg: dict | None = None,
+    meta_out: list[dict] | None = None,
 ) -> tuple[list[tuple], dict]:
     h, w = bgr.shape[:2]
     scale = max(0.65, min(2.2, max(h, w) / 2600.0))
@@ -498,6 +548,9 @@ def extract_lines(
     items_for_glyph = ocr_items if ocr_items is not None else []
     glyph_cyan = core.glyph_ink_mask(bgr, items_for_glyph, kind="cyan", dilate_px=1) if items_for_glyph else np.zeros((h, w), np.uint8)
     glyph_brown = core.glyph_ink_mask(bgr, items_for_glyph, kind="brown", dilate_px=1) if items_for_glyph else np.zeros((h, w), np.uint8)
+    glyph_purple = core.glyph_ink_mask(bgr, items_for_glyph, kind="purple", dilate_px=1) if items_for_glyph else np.zeros((h, w), np.uint8)
+    # 三色字墨迹并集：供紫界桥下走廊与棕河黑字去字按「笔画级」而非「整框级」处理
+    glyph_text_all = np.clip(glyph_cyan | glyph_brown | glyph_purple, 0, 1).astype(np.uint8)
     text_friendly = cv2.dilate(text_mask.astype(np.uint8), core.disk_kernel(3)) if text_mask is not None else np.zeros((h, w), np.uint8)
     tm_u = (text_mask > 0).astype(np.uint8) if text_mask is not None else np.zeros((h, w), np.uint8)
 
@@ -533,12 +586,18 @@ def extract_lines(
     grid_lines_all = list(grid_lines) + list(ver_grid_lines)
     pb_friendly = np.clip(paper_mask | grid_rem_all | cyan_all | text_friendly, 0, 1).astype(np.uint8)
 
+    pb_bridged = np.zeros((h, w), np.uint8)
     if do_purple:
         pc = purple_core_mask(bgr, exclude, purple_cfg)
         pb = purple_band_mask(pc, scale)
+        # 紫界桥下底图放行：默认只允许纸面/网格/青色/文字；放行后允许跨陆地色块/水面，
+        # 但仍受 exclude 约束（不跨内框/附注框），并用交叉检测防错连。
+        pb_support = (exclude == 0).astype(np.uint8) if (purple_cfg or {}).get("pb_bridge_allow_color") else pb_friendly
+        pb_text = glyph_text_all if (purple_cfg or {}).get("pb_bridge_glyph_text") else text_mask
         pb_bridged, n_pb_br, pb_skel = core.raster_bridge(
-            pb, text_mask, pb_friendly,
+            pb, pb_text, pb_support,
             max_bridge_px=38 * scale, max_angle_deg=42, width_px=max(3, int(round(5 * scale))), text_weight_min=0.0,
+            forbid_crossing=bool((purple_cfg or {}).get("pb_bridge_forbid_crossing", False)),
         )
         p_lines = core.skeleton_graph_lines(pb_bridged, spur_len=9 * scale, min_len=20 * scale, simplify_tol=1.0, skel=pb_skel)
         p_lines = core.stitch_polylines(p_lines, max_gap_px=40 * scale, max_turn_deg=38)
@@ -575,6 +634,15 @@ def extract_lines(
         sw_excl = cv2.dilate(swamp_mask, core.disk_kernel(max(0, sw_dil))) if sw_dil > 0 else swamp_mask
         river_mask[sw_excl > 0] = 0
     river_mask = remove_small_components(river_mask, int(10 * scale))
+    # 断线治理：在骨架化之前先按方向核补沿线小断口，避免「1-2px 细线先二值化切碎、再靠桥接补残渣」
+    dclose_rolled_back = 0
+    if rv_cfg.get("dclose_enabled"):
+        river_mask, dclose_rolled_back = core.directional_close(
+            river_mask,
+            length_px=float(rv_cfg.get("dclose_length_px_scale", 9.0)) * scale,
+            n_dirs=int(rv_cfg.get("dclose_n_dirs", 12)),
+            max_halfwidth=float(rv_cfg.get("dclose_max_halfwidth", 3.0)),
+        )
     rv_friendly = np.clip(paper_mask | grid_rem_all | (pb_bridged > 0).astype(np.uint8) | text_friendly, 0, 1).astype(np.uint8)
     if rv_cfg.get("bridge_over_any", False):
         # 河道断口允许跨过文字/经纬网/其他图层：桥下不再要求为纸面（profiles.yaml 默认 true）
@@ -582,11 +650,20 @@ def extract_lines(
     else:
         # 历史行为：桥下必须是纸面/网格擦除区/紫带/文字
         rv_bridge_support = rv_friendly
+    # 文字走廊桥：沿河青字把河道切出 40~100px 长缺口时，常规 bridge_px_scale 够不到；
+    # 仅对桥下大部分落在文字走廊内的端点对放宽距离/角度，仍受 forbid_crossing 防跨河错连。
+    corridor_on = bool(rv_cfg.get("text_corridor_enabled", False)) and text_mask is not None
+    corr_mask = cv2.dilate((text_mask > 0).astype(np.uint8), core.disk_kernel(4)) if corridor_on else None
     rv_bridged, n_rv_br, rv_skel = core.raster_bridge(
         river_mask, text_mask, rv_bridge_support,
         max_bridge_px=float(rv_cfg.get("bridge_px_scale", 28.0)) * scale,
         max_angle_deg=float(rv_cfg.get("bridge_angle_deg", 42.0)),
         width_px=2, text_weight_min=0.0,
+        forbid_crossing=bool(rv_cfg.get("bridge_forbid_crossing", False)),
+        text_corridor_mask=corr_mask,
+        text_corridor_max_px=float(rv_cfg.get("text_corridor_max_px_scale", 90.0)) * scale if corridor_on else 0.0,
+        text_corridor_angle_deg=float(rv_cfg.get("text_corridor_angle_deg", 55.0)),
+        text_corridor_min_ratio=float(rv_cfg.get("text_corridor_min_ratio", 0.45)),
     )
     r_lines = core.skeleton_graph_lines(rv_bridged, spur_len=6 * scale, min_len=16 * scale, simplify_tol=0.85, skel=rv_skel)
     r_lines = core.stitch_polylines(
@@ -631,7 +708,9 @@ def extract_lines(
     brown[(cyan_cover > 0)] = 0
     brown[(cv2.dilate(pb_bridged, core.disk_kernel(2)) > 0)] = 0
     lab_b = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    brown[(tm_u > 0) & ((lab_b[:, :, 2] - lab_b[:, :, 1]) < 20)] = 0
+    # 中性/黑字去字：默认用粗 text_mask 整框，开启 brown_glyph_dark_text 后改用字墨迹掩膜，避免字框内把棕线整块挖断
+    brown_dark_text = glyph_text_all if (br_cfg or {}).get("brown_glyph_dark_text") else tm_u
+    brown[(brown_dark_text > 0) & ((lab_b[:, :, 2] - lab_b[:, :, 1]) < 20)] = 0
     if ver_grid_lines:
         # 精验网格走廊：只擦非交叉点的棕线像素，保留河流/界线穿过经纬网处
         ver_rem_brown = graticule.grid_pixel_removal(
@@ -783,6 +862,72 @@ def extract_lines(
     for ls in ca_lines:
         t_lines.append(("coastline-ancient", ls, 1.8, rtag))
 
+    if meta_out is not None:
+        # 逐要素采集来源与真实中间信号；与 t_lines 严格一一对应
+        purple_dist = ndimage.distance_transform_edt(pb_bridged == 0) if pb_bridged.any() else None
+        for kind, ls, _wd, _rg in t_lines:
+            sig: dict = {"length_px": round(float(ls.length), 2)}
+            rules: list[str] = []
+            level = "medium"
+            source = "unknown"
+            if kind == "river":
+                source = "cyan_hyst"
+                core_ratio = _mask_coverage(ls, cyan_all, h, w)
+                pmid = _dist_median(ls, purple_dist, h, w)
+                sig["core_ratio"] = round(core_ratio, 3) if core_ratio is not None else None
+                sig["purple_median_dist_px"] = round(pmid, 2) if pmid is not None else None
+                if core_ratio is not None and core_ratio >= 0.6:
+                    rules.append("cyan_core")
+                if pmid is not None and pmid >= 12.0:
+                    rules.append("away_from_purple")
+                if ls.length >= 40.0:
+                    rules.append("sufficient_length")
+                elif ls.length < 20.0:
+                    rules.append("short_segment")
+                if (core_ratio is not None and core_ratio >= 0.6
+                        and pmid is not None and pmid >= 12.0 and ls.length >= 40.0):
+                    level = "high"
+                elif (core_ratio is not None and core_ratio < 0.35) or ls.length < 20.0:
+                    level = "low"
+            elif kind in ("river-brown", "boundary-admin"):
+                source = "brown_solid" if kind == "river-brown" else "brown_dash"
+                bsig = _brown_signals(ls, dist, dist_core, span_of, near_lab, span_thresh, h, w)
+                sig.update(bsig)
+                sf, ff, nr = bsig["small_frac"], bsig["far_frac"], bsig["n_runs"]
+                if kind == "river-brown":
+                    if sf is not None and sf < 0.35:
+                        rules.append("solid_core")
+                    if ff is not None and ff <= 0.35:
+                        rules.append("not_far_from_brown")
+                    if (sf is not None and sf < 0.35 and ff is not None and ff <= 0.35 and ls.length >= 60.0):
+                        level = "high"
+                    elif ff is not None and ff > 0.5:
+                        level = "low"
+                        rules.append("high_far_frac")
+                else:
+                    if sf is not None and sf >= 0.58:
+                        rules.append("dash_small_span")
+                    if ff is not None and ff <= 0.36:
+                        rules.append("dash_near_core")
+                    if nr is not None and nr >= int(br_cfg.get("dash_min_runs", 5)):
+                        rules.append("dash_runs")
+                    if (sf is not None and sf >= 0.58 and ff is not None and ff <= 0.36
+                            and nr is not None and nr >= int(br_cfg.get("dash_min_runs", 5))):
+                        level = "high"
+                    elif sf is not None and sf < 0.45:
+                        level = "low"
+                        rules.append("weak_dash_pattern")
+            else:
+                source = {
+                    "boundary-major": "purple_core",
+                    "swamp": "cyan_dash",
+                    "coastline-modern": "sea_exterior",
+                    "coastline-ancient": "coast_parallel",
+                }.get(kind, "unknown")
+                rules.append(source)
+                level = "high" if kind in ("boundary-major", "coastline-modern") else "medium"
+            meta_out.append({"source": source, "level": level, "rules": rules, "signals": sig})
+
     kinds_count = {}
     len_sum = {}
     for k, ls, _w, _r in t_lines:
@@ -792,7 +937,7 @@ def extract_lines(
         "region": rtag,
         "lineCounts": kinds_count,
         "pixelLengthSum": len_sum,
-        "bridges": {"purple": n_pb_br, "river": n_rv_br},
+        "bridges": {"purple": n_pb_br, "river": n_rv_br, "dclose_rolled_back": dclose_rolled_back},
     }
     return t_lines, stats
 
@@ -851,6 +996,7 @@ def extract_polygons(
     region_tag: str = "main",
     cfg: dict | None = None,
     text_mask: np.ndarray | None = None,
+    meta_out: list[dict] | None = None,
 ) -> list[dict]:
     c = cfg or {}
     sea_cfg = c.get("sea")
@@ -953,6 +1099,7 @@ def extract_polygons(
         land_kind_map[land_m > 0] = 2
 
     out: list[dict] = []
+    out_sources: list[str] = []
     min_area = max(1800.0, 0.00025 * w * h) if region_tag == "main" else max(400.0, 0.0015 * (inner[2] - inner[0]) * (inner[3] - inner[1]))
     if region_tag == "legend":
         # 图例底纸色（不提取内部小符号为大地色块，仅铺干净纸底）
@@ -966,17 +1113,19 @@ def extract_polygons(
         for p in polys:
             if kind == "water":
                 out.append({"kind": kind, "color": "#c9eef8", "poly": p, "region": region_tag})
+                out_sources.append("water_mask")
             else:
                 out.append({"kind": kind, "color": representative_color(bgr, p), "poly": p, "region": region_tag})
+                out_sources.append("land_color")
     # 湖泊最小面积唯一口径：主图 lake.min_area / 附图 lake.min_area_inset，都按简化后多边形面积判定。
     # 不叠加任何硬编码上限，保证把阈值调大（如 500）或调小都真实生效。
     lake_poly_min = float(lake_min_area)
-    lake_cands = connected_polygons_scaled(blue_lake_m.astype(np.uint8) * 255, tol=1.4, min_area=lake_poly_min)
+    lake_cands = [(p, "blue") for p in connected_polygons_scaled(blue_lake_m.astype(np.uint8) * 255, tol=1.4, min_area=lake_poly_min)]
     if tan_lake_m.any():
-        lake_cands += connected_polygons_scaled(
+        lake_cands += [(p, "tan") for p in connected_polygons_scaled(
             tan_lake_m.astype(np.uint8) * 255, tol=1.4, min_area=lake_poly_min, flatten_collections=True,
-        )
-    for p in lake_cands:
+        )]
+    for p, lake_source in lake_cands:
         ps = p.buffer(2.2, join_style=1).buffer(-2.2, join_style=1).simplify(1.8, preserve_topology=True)
         if not ps.is_valid:
             ps = make_valid(ps)
@@ -991,6 +1140,25 @@ def extract_polygons(
         for g0 in geoms:
             if g0.area >= lake_poly_min:
                 out.append({"kind": "lake", "color": "#b5e3f5", "poly": g0, "region": region_tag})
+                out_sources.append(f"lake_{lake_source}")
+    if meta_out is not None:
+        for it, src in zip(out, out_sources):
+            area = round(float(it["poly"].area), 2)
+            rules = [src]
+            level = "medium"
+            if src.startswith("lake_"):
+                if area >= lake_poly_min * 2:
+                    rules.append("area_above_min")
+                    level = "high"
+                elif area < lake_poly_min * 1.3:
+                    rules.append("near_area_threshold")
+                    level = "low"
+            else:
+                level = "high" if area >= min_area * 1.5 else "medium"
+            meta_out.append({
+                "source": src, "level": level, "rules": rules,
+                "signals": {"area_px": area, "color": it["color"], "morph_filter": "connected_components"},
+            })
     return out
 
 

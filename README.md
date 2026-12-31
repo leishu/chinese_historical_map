@@ -32,6 +32,9 @@
 │   ├── run_lines_stage.py     # 阶段 2：线条/色块/附图/图例入口
 │   ├── run_georef_stage.py    # 阶段 3：配准与 SVG/GeoJSON 导出入口
 │   ├── build_benchmark_review.py  # 阶段 4：生成自包含交互验收页
+│   ├── feature_ids.py         # 共享稳定 id / 像素锚点 / 结构化置信度
+│   ├── run_qc_stage.py        # 轻量 report-only 质检（qc_report.json）
+│   └── link_labels.py         # 低风险文字-要素弱关联（relations.json）
 │   └── out/                   # 各图产物（缓存、SVG、GeoJSON、核对图、验收页）
 ├── web/                       # 基于 vectorizer 产物的多图矢量 Web 服务（Node 原生服务）
 │   ├── server.mjs             # HTTP 服务、/api/maps 扫描、/data/ 映射 vectorizer/out
@@ -103,6 +106,10 @@ export TMPDIR=/home/leishu/workspace/.tmp
 
 # 5) 生成自包含离线交互验收页
 .venv-ocr/bin/python vectorizer/build_benchmark_review.py
+
+# 6) report-only 质检与低风险文字-要素关联（不阻断导出、不改现有 GeoJSON 结构）
+.venv-ocr/bin/python vectorizer/run_qc_stage.py jz_xihan cq_chunqiu hb_qing
+.venv-ocr/bin/python vectorizer/link_labels.py jz_xihan cq_chunqiu hb_qing
 ```
 
 注：阶段 3 会复用 `georef_debug.json` 里缓存的四边框经纬度 OCR 读数；改了边框读数代码或替换原图时，在步骤 2/4 加 `--force` 忽略该缓存。阶段 3 配准失败时会删除旧的 `*.geojson` 与 `graticule_verified_px.json`，并在 `meta.json` 写 `georefOk=false` / `artifactsValid=false`，下游不会再误用。
@@ -113,8 +120,10 @@ export TMPDIR=/home/leishu/workspace/.tmp
 
 - `vector_pixel.svg`：像素空间完整纯矢量图（主图 + 附图 + 图例）
 - `labels.geojson` / `lines.geojson` / `polygons.geojson` / `graticule.geojson`：WGS84 主图矢量
-- `meta.json`：配准模型、四角落点、边框残差、各类要素计数
-- `ocr_items.json` / `labels_pixel.json` / `lines_pixel.json` / `polygons_pixel.json` / `boxes.json`：阶段缓存
+- `meta.json`：配准模型、四角落点、边框残差、各类要素计数、`pipelineVersion` / `builtAt`
+- `qc_report.json` / `qc_id_snapshot.json`：report-only 质检报告（status 仅 pass/warn）与稳定 id 快照
+- `relations.json`：青/棕字水系挂接与黑字弱关联（不含政区面化）
+- `ocr_items.json` / `labels_pixel.json` / `lines_pixel.json` / `polygons_pixel.json` / `boxes.json`：阶段缓存（线/面缓存含稳定 `id`、`px_ref`、`px_bbox`、`conf`）
 - `full_vector.jpg` / `overlay_blend.jpg` / `georef_check.jpg` / `ocr_check_compare.jpg` 等核对图
 
 ### B. 多图矢量 Web 服务（`web/`）

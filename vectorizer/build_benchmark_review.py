@@ -45,6 +45,8 @@ def main() -> None:
             print(f"[skip] {slug}: 缺少 vector_pixel.svg")
             continue
         svg_text = (d / "vector_pixel.svg").read_text(encoding="utf-8")
+        qc_path = d / "qc_report.json"
+        qc = json.loads(qc_path.read_text(encoding="utf-8")) if qc_path.exists() else None
         st = meta.get("georef", {})
         items.append({
             "slug": slug,
@@ -62,6 +64,7 @@ def main() -> None:
                 "latArcCoverage": st.get("latArcCoverage"),
             },
             "svg": svg_text,
+            "qc": qc,
             "origImg": _img_data_uri(d / "original_preview.jpg", max_w=1500, quality=85) if (d / "original_preview.jpg").exists() else "",
             "georefImg": _img_data_uri(d / "georef_check.jpg", max_w=1600, quality=86) if (d / "georef_check.jpg").exists() else "",
         })
@@ -161,6 +164,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       </div>
       <div class="zoom-btns">
         <button id="zin">放大</button><button id="zout">缩小</button><button id="zfit">适应窗口</button>
+        <button id="blinkBtn" data-blink="off">A/B 闪烁：关</button>
       </div>
       <div class="dl" id="downloads"></div>
     </div>
@@ -169,6 +173,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div id="stage">
       <div id="world"></div>
       <div class="hint">拖拽平移 · 滚轮缩放（聚焦鼠标位置）</div>
+      <div id="blinkBadge" style="display:none;position:absolute;left:12px;bottom:10px;font-size:12px;font-weight:700;color:#fff;background:#2b6e52;padding:4px 10px;border-radius:4px;pointer-events:none"></div>
     </div>
     <div id="sideBox">
       <div class="pane" id="paneL"><div class="cap">左：原图扫描件（拖拽/滚轮可同步缩放平移）</div><div class="scontent" id="sideContentL"></div></div>
@@ -187,6 +192,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 const DATA = __PAYLOAD__;
 let cur = 0, mode = 'vector';
 let scale = 1, tx = 0, ty = 0;
+let blinkOn = false, blinkPhase = false, blinkTimer = null;
 const world = document.getElementById('world');
 const stage = document.getElementById('stage');
 const tabsEl = document.getElementById('tabs');
@@ -222,10 +228,13 @@ function applyLayersAndAlpha() {
   const s2 = document.querySelector('#sideContentR svg'); if (s2) svgs.push(s2);
   const alpha = document.getElementById('alphaSlider').value / 100;
   const origImg = world.querySelector('img.orig');
-  if (origImg) origImg.style.display = (mode === 'overlay') ? 'block' : 'none';
+  const blinking = blinkOn && (mode === 'vector' || mode === 'overlay' || mode === 'original');
+  if (origImg) origImg.style.display = (mode === 'overlay' || blinking) ? 'block' : 'none';
+  const badge = document.getElementById('blinkBadge');
+  if (badge) { badge.style.display = blinking ? 'block' : 'none'; badge.textContent = blinkPhase ? 'A · 原图扫描件' : 'B · 纯矢量 SVG'; }
   svgs.forEach(svg => {
     const inMainStage = svg.closest('#world') !== null;
-    svg.style.opacity = (inMainStage && mode === 'overlay') ? alpha : 1.0;
+    svg.style.opacity = blinking ? (blinkPhase ? 0 : 1) : ((inMainStage && mode === 'overlay') ? alpha : 1.0);
     const mapIds = {
       'fills': ['#fills'],
       'lakes': ['#lakes'],
@@ -330,7 +339,8 @@ function renderStage() {
     <span>主线分段：<b>${it.meta.counts.lines}</b></span>
     <span>主色块/湖泊：<b>${it.meta.counts.polygons}</b>（${it.meta.counts.polyKinds ? '湖'+ (it.meta.counts.polyKinds.lake||0) : ''}）</span>
     <span>配准：<b style="color:${it.meta.georefOk?'#1f7a4d':'#b00'}">${it.meta.georefOk ? '成功（WGS84）' : '未通过'}</b></span>
-    <span>经纬范围：<b>${it.meta.boundsWgs84 ? it.meta.boundsWgs84[0].toFixed(2)+'°E~'+it.meta.boundsWgs84[2].toFixed(2)+'°E, '+it.meta.boundsWgs84[1].toFixed(2)+'°N~'+it.meta.boundsWgs84[3].toFixed(2)+'°N' : '-'}</b></span>`;
+    <span>经纬范围：<b>${it.meta.boundsWgs84 ? it.meta.boundsWgs84[0].toFixed(2)+'°E~'+it.meta.boundsWgs84[2].toFixed(2)+'°E, '+it.meta.boundsWgs84[1].toFixed(2)+'°N~'+it.meta.boundsWgs84[3].toFixed(2)+'°N' : '-'}</b></span>
+    ${it.qc ? `<span>QC 报告：<b style="color:${it.qc.status==='pass'?'#1f7a4d':'#b26a00'}">${it.qc.status}（${it.qc.hardIssueCount} 项硬问题）</b></span>` : '<span>QC 报告：<b>未生成</b></span>'}`;
 
   document.getElementById('downloads').innerHTML = `
     <a href="${svgUrl}" download="${it.slug}_vector.svg">SVG</a>
@@ -338,7 +348,8 @@ function renderStage() {
     <a href="${base}/lines.geojson" download>线条GeoJSON</a>
     <a href="${base}/polygons.geojson" download>色块GeoJSON</a>
     <a href="${base}/graticule.geojson" download>经纬网GeoJSON</a>
-    <a href="${base}/meta.json" download>meta.json</a>`;
+    <a href="${base}/meta.json" download>meta.json</a>
+    ${it.qc ? `<a href="${base}/qc_report.json" download>qc_report.json</a>` : ''}`;
 }
 
 function selectMap(i) {
@@ -350,6 +361,23 @@ function selectMap(i) {
 modesEl.querySelectorAll('button').forEach(b => {
   b.onclick = () => { mode = b.dataset.mode; renderStage(); };
 });
+// 像素空间 A/B 闪烁：原图扫描件与纯矢量 SVG 快速交替（独立于地理配准核查）
+document.getElementById('blinkBtn').onclick = () => {
+  blinkOn = !blinkOn;
+  const btn = document.getElementById('blinkBtn');
+  btn.dataset.blink = blinkOn ? 'on' : 'off';
+  btn.textContent = blinkOn ? 'A/B 闪烁：开' : 'A/B 闪烁：关';
+  btn.style.background = blinkOn ? 'var(--accent-soft)' : '';
+  if (blinkOn) {
+    if (!(mode === 'vector' || mode === 'overlay' || mode === 'original')) { mode = 'overlay'; renderStage(); }
+    blinkPhase = false;
+    applyLayersAndAlpha();
+    if (!blinkTimer) blinkTimer = setInterval(() => { blinkPhase = !blinkPhase; applyLayersAndAlpha(); }, 650);
+  } else {
+    if (blinkTimer) { clearInterval(blinkTimer); blinkTimer = null; }
+    applyLayersAndAlpha();
+  }
+};
 document.querySelectorAll('#layerChecks input').forEach(cb => cb.addEventListener('change', applyLayersAndAlpha));
 document.getElementById('alphaSlider').addEventListener('input', e => {
   document.getElementById('alphaVal').textContent = e.target.value + '%';

@@ -64,6 +64,8 @@ function listMaps() {
     maps.push({
       slug: entry.name,
       title: meta.title || entry.name,
+      pipelineVersion: meta.pipelineVersion || null,
+      builtAt: meta.builtAt || null,
       sourceImage: meta.sourceImage || '',
       pixelSize: meta.pixelSize,
       georefOk: Boolean(meta.georefOk),

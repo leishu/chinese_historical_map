@@ -167,6 +167,24 @@ overrides:
     # knownBoxes 非空时跳过 frame_grid.detect_inner_boxes 自动检测，直接用人工确认的附注框
     note: 重点核对：① 洪湖等蓝色湖泊是否成面、是否与古河道区分；② 棕色细实线（今河流）与棕色点横线（行政界线）分层是否正确；③ 左上《宛县附近》附图内部已做色块/线/字纯矢量化并清除内部经纬网。
     knownBoxes: [[0, 1, 511, 511]]
+    # 断线治理最小实验（仅 jz_xihan）：
+    # 方向核闭运算实测为负收益（细线侧向增粗产生大量平行短枝），关闭保留开关备查；
+    # 桥接交叉检测为纯正收益（拦下撞其它骨架的错连），开启。
+    river_cyan:
+      dclose_enabled: false
+      dclose_length_px_scale: 9.0
+      dclose_n_dirs: 12
+      dclose_max_halfwidth: 3.0
+      bridge_forbid_crossing: true
+      # 文字走廊分级桥接实测负收益（90px 交叉 291->470、55px 291->324，补桥反造新端点/错连），已关闭；
+      # 保留 core.raster_bridge 的 text_corridor_* 参数供复现，默认关闭。
+      text_corridor_enabled: false
+    # 紫界桥下放行彩色底图（仍不跨 exclude）+ 交叉检测；棕河分类后实线缝合阈值对齐断口尺度
+    purple_core:
+      pb_bridge_allow_color: true
+      pb_bridge_forbid_crossing: true
+    river_brown:
+      stitch_px_scale: 30.0
     features:
       coastline: false
       ancient_coastline: false
@@ -175,6 +193,12 @@ overrides:
     title: 春秋时期全图
     note: 重点核对：① 左下图例全部说明文字已保留（不再画占位灰块盖字）、符号色块保留；② 棕色点横线（诸侯国/部族界线）独立为点划样式；③ 今海岸线与古海岸线（绿色细线）分层——古海岸线为保守高置信弧段，召回有限。
     knownBoxes: [[0, 1523, 762, 2029], [2513, 1500, 2887, 2029]]
+    # 断线治理推广：仅开启桥接交叉检测（本图 purple_boundary=false，无紫界开关）；棕河实线缝合阈值对齐断口尺度
+    river_cyan:
+      bridge_forbid_crossing: true
+    river_brown:
+      stitch_px_scale: 30.0
+      brown_glyph_dark_text: true
     features:
       purple_boundary: false
   hb_qing:
@@ -182,6 +206,16 @@ overrides:
     title: 清·湖北
     note: 重点核对：① 湖北省内蓝色湖泊群（洪湖、梁子湖等）是否提取完整；② 棕实线今河流与青古河道分层；③ 主图文字保留率提升（真实字宽防重叠），附图/图例文字不再混入主图 GeoJSON。
     knownBoxes: []
+    # 断线治理推广：桥接交叉检测 + 紫界桥下放行彩色底图（仍不跨 exclude）与交叉检测 + 字墨迹级去字
+    river_cyan:
+      bridge_forbid_crossing: true
+    purple_core:
+      pb_bridge_allow_color: true
+      pb_bridge_forbid_crossing: true
+      pb_bridge_glyph_text: true
+    river_brown:
+      stitch_px_scale: 30.0
+      brown_glyph_dark_text: true
     features:
       coastline: false
       ancient_coastline: false

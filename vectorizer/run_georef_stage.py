@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -19,6 +20,7 @@ import ocr_text as ot
 import frame_grid as fg
 import graticule
 import georef as gr
+import feature_ids
 import profiles
 from render_preview import export_svg, render_vector_canvas, label_group, declutter_labels, text_color_group
 
@@ -42,6 +44,9 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     from shapely.geometry import shape, mapping
     tlines = [(it["kind"], shape(it["geometry"]), it["width"], it.get("region", "main")) for it in ldata]
     polys = [{"kind": p["kind"], "color": p["color"], "poly": shape(p["geometry"]), "region": p.get("region", "main")} for p in pdata]
+    # 渲染 tuple 形状保持不变；导出专用的 id / px_ref / px_bbox / conf 从像素缓存并行读取
+    assert len(tlines) == len(ldata) and len(polys) == len(pdata)
+    built_at = datetime.now().astimezone().isoformat(timespec="seconds")
 
     # 经纬网检测用仅排除附图框的掩膜（图框内侧小留边），让网格曲线尽量覆盖到图幅边缘
     box_mask = fg.boxes_to_mask(boxes, (h, w), pad=4)
@@ -158,6 +163,8 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
             print(f"[{slug}] 配准失败：已删除旧地理产物 {removed}", flush=True)
         (out_dir / "meta.json").write_text(json.dumps({
             "slug": slug, "title": title,
+            "pipelineVersion": feature_ids.PIPELINE_VERSION,
+            "builtAt": built_at,
             "sourceImage": rel_path,
             "pixelSize": [w, h],
             "innerPx": list(inner),
@@ -197,29 +204,53 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
     deg_per_px_lat = abs(float(lat_dy - lat_c)) / 10.0
 
     # 标签 GeoJSON：仅导出主图要素（附图/图例文字经主图投影会变成错误经纬度，保留在像素 SVG 与 labels_pixel.json）
+    # 稳定 id 用共享函数基于 OCR 已有像素字段生成，不触碰阶段 1 缓存与 Paddle OCR
     label_features = []
     main_labels_for_geo = [f for f in labels if label_group(f, boxes) == "labels"]
-    for f in main_labels_for_geo:
+    label_ids = feature_ids.assign_stable_ids(slug, [
+        {
+            "kind": "label",
+            "payload": feature_ids.label_payload(
+                slug, f.get("text", ""), f.get("colorClass", "black"),
+                f.get("region", "main"), f["x"], f["y"],
+            ),
+        }
+        for f in main_labels_for_geo
+    ])
+    for f, lid in zip(main_labels_for_geo, label_ids):
         lo, la = fn(f["x"], f["y"])
+        px_ref, px_bbox = feature_ids.label_anchor(f["x"], f["y"], f.get("heightPx", 14))
+        score = float(f.get("score", 0.6))
+        cc = f.get("colorClass", "black")
+        lvl = "high" if score >= 0.85 else ("medium" if score >= 0.6 else "low")
         props = {
+            "id": lid,
+            "ocrId": f.get("id"),
+            "wordId": f.get("wordId"),
+            "px_ref": px_ref,
+            "px_bbox": px_bbox,
+            "confidence": feature_ids.make_confidence(
+                lvl, [f"ocr_{cc}", "main_region", "text_mask_excluded"],
+                {"score": round(score, 3), "heightPx": round(float(f.get("heightPx", 14)), 2), "colorClass": cc},
+            ),
             "kind": "label",
             "text": f["text"],
             "word": f.get("word", f["text"]),
             "angle": f.get("angle", 0.0),
             "orient": f.get("orient", "h"),
-            "colorClass": f.get("colorClass", "black"),
+            "colorClass": cc,
             "textLayer": text_color_group(f),
-            "score": f.get("score", 0.6),
+            "score": round(score, 3),
             "region": f.get("region", "main"),
             "heightPx": round(float(f.get("heightPx", 14)), 2),
             "sizeDeg": round(float(f.get("heightPx", 14)) * deg_per_px_lat * 1.15, 6),
         }
         label_features.append({"type": "Feature", "properties": props, "geometry": {"type": "Point", "coordinates": [round(float(lo), 6), round(float(la), 6)]}})
 
-    # 线 GeoJSON（在经纬度下轻度简化减小体积）
+    # 线 GeoJSON（在经纬度下轻度简化减小体积）；元数据从 ldata 并行透传
     tol_deg = max(deg_per_px_lon, deg_per_px_lat) * 0.65
     line_features = []
-    for kind, ls, wd, rg in tlines:
+    for (kind, ls, wd, rg), meta in zip(tlines, ldata):
         if rg != "main":
             continue
         ls_ll = shapely.transform(ls, to_ll, interleaved=False).simplify(tol_deg, preserve_topology=False)
@@ -228,13 +259,21 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         coords = [[round(float(x), 6), round(float(y), 6)] for x, y in ls_ll.coords]
         line_features.append({
             "type": "Feature",
-            "properties": {"kind": kind, "widthPx": wd, "widthDeg": round(wd * deg_per_px_lat * 1.4, 6)},
+            "properties": {
+                "id": meta.get("id"),
+                "px_ref": meta.get("px_ref"),
+                "px_bbox": meta.get("px_bbox"),
+                "confidence": meta.get("conf"),
+                "kind": kind,
+                "widthPx": wd,
+                "widthDeg": round(wd * deg_per_px_lat * 1.4, 6),
+            },
             "geometry": {"type": "LineString", "coordinates": coords},
         })
 
-    # 面 GeoJSON：仅主图
+    # 面 GeoJSON：仅主图；元数据从 pdata 并行透传
     poly_features = []
-    for p in polys:
+    for p, meta in zip(polys, pdata):
         if p.get("region", "main") != "main" or p["kind"] == "legend-symbol":
             continue
         pg = shapely.transform(p["poly"], to_ll, interleaved=False).simplify(tol_deg * 1.6, preserve_topology=True)
@@ -242,7 +281,14 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
             continue
         poly_features.append({
             "type": "Feature",
-            "properties": {"kind": p["kind"], "color": p["color"]},
+            "properties": {
+                "id": meta.get("id"),
+                "px_ref": meta.get("px_ref"),
+                "px_bbox": meta.get("px_bbox"),
+                "confidence": meta.get("conf"),
+                "kind": p["kind"],
+                "color": p["color"],
+            },
             "geometry": mapping(pg),
         })
 
@@ -260,9 +306,18 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         corners_lonlat.append([round(float(lo), 4), round(float(la), 4)])
     lons = [c[0] for c in corners_lonlat]
     lats = [c[1] for c in corners_lonlat]
+    # 二次多项式在非线性图上内部可超出四角包围盒；对主图内框网格采样得到真实包络，供 QC 判越界
+    gx, gy = np.meshgrid(np.linspace(inner[0], inner[2], 31), np.linspace(inner[1], inner[3], 31))
+    samp_lon, samp_lat = fn(gx, gy)
+    bounds_sampled = [
+        round(float(np.nanmin(samp_lon)), 4), round(float(np.nanmin(samp_lat)), 4),
+        round(float(np.nanmax(samp_lon)), 4), round(float(np.nanmax(samp_lat)), 4),
+    ]
     meta = {
         "slug": slug,
         "title": title,
+        "pipelineVersion": feature_ids.PIPELINE_VERSION,
+        "builtAt": built_at,
         "sourceImage": rel_path,
         "pixelSize": [w, h],
         "innerPx": list(inner),
@@ -273,6 +328,7 @@ def run_georef_for_map(slug: str, engine, force: bool = False) -> dict:
         "georefQualityLabel": st["qualityLabel"],
         "profile": {"features": cfg["features"], "note": cfg.get("note", "")},
         "boundsWgs84": [min(lons), min(lats), max(lons), max(lats)],
+        "boundsWgs84Sampled": bounds_sampled,
         "cornersWgs84": corners_lonlat,
         "degPerPx": [deg_per_px_lon, deg_per_px_lat],
         "georef": st,

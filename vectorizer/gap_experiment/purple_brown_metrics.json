@@ -1,0 +1,135 @@
+{
+  "slug": "jz_xihan",
+  "pixelSize": [
+    2032,
+    2897
+  ],
+  "region": "main",
+  "baseline": "含桥接交叉检测",
+  "changes": {
+    "purple_core.pb_bridge_allow_color": true,
+    "purple_core.pb_bridge_forbid_crossing": true,
+    "river_brown.stitch_px_scale": 30.0
+  },
+  "before": {
+    "_crossings_all_lines": 290,
+    "kinds": {
+      "river": {
+        "segments": 353,
+        "total_len_px": 44921.4,
+        "short_lt50": 94,
+        "short_lt30": 10,
+        "endpoints": 706,
+        "A_straight_gap": 0,
+        "B_curved_gap": 139,
+        "gap_candidates_AB": 139,
+        "D_junction": 943
+      },
+      "river-brown": {
+        "segments": 355,
+        "total_len_px": 44540.0,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 710,
+        "A_straight_gap": 22,
+        "B_curved_gap": 102,
+        "gap_candidates_AB": 124,
+        "D_junction": 312
+      },
+      "boundary-major": {
+        "segments": 27,
+        "total_len_px": 20110.9,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 54,
+        "A_straight_gap": 2,
+        "B_curved_gap": 3,
+        "gap_candidates_AB": 5,
+        "D_junction": 14
+      },
+      "boundary-admin": {
+        "segments": 27,
+        "total_len_px": 5071.7,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 54,
+        "A_straight_gap": 0,
+        "B_curved_gap": 1,
+        "gap_candidates_AB": 1,
+        "D_junction": 2
+      },
+      "swamp": {
+        "segments": 189,
+        "total_len_px": 1221.5,
+        "short_lt50": 189,
+        "short_lt30": 189,
+        "endpoints": 378,
+        "A_straight_gap": 492,
+        "B_curved_gap": 1047,
+        "gap_candidates_AB": 1539,
+        "D_junction": 7290
+      }
+    }
+  },
+  "after": {
+    "_crossings_all_lines": 291,
+    "kinds": {
+      "river": {
+        "segments": 354,
+        "total_len_px": 44943.3,
+        "short_lt50": 94,
+        "short_lt30": 10,
+        "endpoints": 708,
+        "A_straight_gap": 0,
+        "B_curved_gap": 142,
+        "gap_candidates_AB": 142,
+        "D_junction": 948
+      },
+      "river-brown": {
+        "segments": 343,
+        "total_len_px": 44691.3,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 686,
+        "A_straight_gap": 11,
+        "B_curved_gap": 98,
+        "gap_candidates_AB": 109,
+        "D_junction": 299
+      },
+      "boundary-major": {
+        "segments": 23,
+        "total_len_px": 20299.8,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 46,
+        "A_straight_gap": 0,
+        "B_curved_gap": 2,
+        "gap_candidates_AB": 2,
+        "D_junction": 11
+      },
+      "boundary-admin": {
+        "segments": 27,
+        "total_len_px": 5071.5,
+        "short_lt50": 0,
+        "short_lt30": 0,
+        "endpoints": 54,
+        "A_straight_gap": 0,
+        "B_curved_gap": 1,
+        "gap_candidates_AB": 1,
+        "D_junction": 2
+      },
+      "swamp": {
+        "segments": 188,
+        "total_len_px": 1216.5,
+        "short_lt50": 188,
+        "short_lt30": 188,
+        "endpoints": 376,
+        "A_straight_gap": 492,
+        "B_curved_gap": 1045,
+        "gap_candidates_AB": 1537,
+        "D_junction": 7267
+      }
+    }
+  },
+  "conclusion": "紫界桥下放行彩色底图(仍受 exclude 约束)+交叉检测：紫界段数 27->23、候选断口 5->2、总长 +189px；棕河分类后实线缝合阈值 16->30：段数 355->343、候选断口 124->109、boundary-admin 保持 27 段未受分类影响；三线交叉总数 290->291 持平，差异图仅少量分散短补线，无长错连。river 断口 139->142 为紫界桥接改变 purple_supp 后的轻微连锁波动。"
+}

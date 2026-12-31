@@ -1,0 +1,200 @@
+{
+  "slug": "jz_xihan",
+  "pixelSize": [
+    2032,
+    2897
+  ],
+  "region": "main",
+  "variants": {
+    "baseline": {
+      "desc": "改动前基线（滞后阈值+两级桥接）",
+      "metrics": {
+        "_crossings_all_lines": 315,
+        "kinds": {
+          "river": {
+            "segments": 358,
+            "total_len_px": 45490.5,
+            "short_lt50": 95,
+            "short_lt30": 10,
+            "endpoints": 716,
+            "A_straight_gap": 0,
+            "B_curved_gap": 147,
+            "gap_candidates_AB": 147,
+            "D_junction": 989
+          },
+          "river-brown": {
+            "segments": 354,
+            "total_len_px": 44442.4,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 708,
+            "A_straight_gap": 22,
+            "B_curved_gap": 102,
+            "gap_candidates_AB": 124,
+            "D_junction": 312
+          },
+          "boundary-major": {
+            "segments": 27,
+            "total_len_px": 20110.9,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 2,
+            "B_curved_gap": 3,
+            "gap_candidates_AB": 5,
+            "D_junction": 14
+          },
+          "boundary-admin": {
+            "segments": 27,
+            "total_len_px": 5071.7,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 0,
+            "B_curved_gap": 1,
+            "gap_candidates_AB": 1,
+            "D_junction": 2
+          },
+          "swamp": {
+            "segments": 189,
+            "total_len_px": 1221.5,
+            "short_lt50": 189,
+            "short_lt30": 189,
+            "endpoints": 378,
+            "A_straight_gap": 492,
+            "B_curved_gap": 1047,
+            "gap_candidates_AB": 1539,
+            "D_junction": 7290
+          }
+        }
+      }
+    },
+    "cross_only": {
+      "desc": "仅开启桥接交叉检测（最终保留）",
+      "metrics": {
+        "_crossings_all_lines": 290,
+        "kinds": {
+          "river": {
+            "segments": 353,
+            "total_len_px": 44921.4,
+            "short_lt50": 94,
+            "short_lt30": 10,
+            "endpoints": 706,
+            "A_straight_gap": 0,
+            "B_curved_gap": 139,
+            "gap_candidates_AB": 139,
+            "D_junction": 943
+          },
+          "river-brown": {
+            "segments": 355,
+            "total_len_px": 44540.0,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 710,
+            "A_straight_gap": 22,
+            "B_curved_gap": 102,
+            "gap_candidates_AB": 124,
+            "D_junction": 312
+          },
+          "boundary-major": {
+            "segments": 27,
+            "total_len_px": 20110.9,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 2,
+            "B_curved_gap": 3,
+            "gap_candidates_AB": 5,
+            "D_junction": 14
+          },
+          "boundary-admin": {
+            "segments": 27,
+            "total_len_px": 5071.7,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 0,
+            "B_curved_gap": 1,
+            "gap_candidates_AB": 1,
+            "D_junction": 2
+          },
+          "swamp": {
+            "segments": 189,
+            "total_len_px": 1221.5,
+            "short_lt50": 189,
+            "short_lt30": 189,
+            "endpoints": 378,
+            "A_straight_gap": 492,
+            "B_curved_gap": 1047,
+            "gap_candidates_AB": 1539,
+            "D_junction": 7290
+          }
+        }
+      }
+    },
+    "dclose_plus_cross": {
+      "desc": "方向核闭运算(12方向,L=10)+交叉检测（实测负收益，已关闭）",
+      "metrics": {
+        "_crossings_all_lines": 412,
+        "kinds": {
+          "river": {
+            "segments": 457,
+            "total_len_px": 48207.9,
+            "short_lt50": 123,
+            "short_lt30": 18,
+            "endpoints": 914,
+            "A_straight_gap": 0,
+            "B_curved_gap": 218,
+            "gap_candidates_AB": 218,
+            "D_junction": 1299
+          },
+          "river-brown": {
+            "segments": 355,
+            "total_len_px": 44498.8,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 710,
+            "A_straight_gap": 22,
+            "B_curved_gap": 106,
+            "gap_candidates_AB": 128,
+            "D_junction": 322
+          },
+          "boundary-major": {
+            "segments": 27,
+            "total_len_px": 20110.9,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 2,
+            "B_curved_gap": 3,
+            "gap_candidates_AB": 5,
+            "D_junction": 14
+          },
+          "boundary-admin": {
+            "segments": 27,
+            "total_len_px": 5071.7,
+            "short_lt50": 0,
+            "short_lt30": 0,
+            "endpoints": 54,
+            "A_straight_gap": 0,
+            "B_curved_gap": 1,
+            "gap_candidates_AB": 1,
+            "D_junction": 2
+          },
+          "swamp": {
+            "segments": 189,
+            "total_len_px": 1221.5,
+            "short_lt50": 189,
+            "short_lt30": 189,
+            "endpoints": 378,
+            "A_straight_gap": 492,
+            "B_curved_gap": 1047,
+            "gap_candidates_AB": 1539,
+            "D_junction": 7290
+          }
+        }
+      }
+    }
+  },
+  "conclusion": "方向核闭运算对已过滞后阈值+桥接的链路为负收益（斜向核使细线侧向增粗、骨架化产生平行短枝）；仅交叉检测为纯正收益，拦下撞其它骨架的错连，交叉总数 315->290、river 候选断口 147->139、段数 358->353。"
+}
